@@ -3,6 +3,7 @@ use crate::constant::CommandByte;
 use crate::error::{Error, Result, eyre};
 use crate::protocol::BinaryRowPayload;
 use crate::protocol::command::StateMachine;
+use crate::protocol::command::call_handler;
 use crate::protocol::primitive::*;
 use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
 use crate::protocol::r#trait::param::Params;
@@ -178,6 +179,7 @@ enum ExecState {
 pub struct Exec<'h, 'stmt, H> {
     state: ExecState,
     handler: &'h mut H,
+    handler_error: Option<Error>,
     stmt: &'stmt mut PreparedStatement,
     cache_metadata: bool,
 }
@@ -192,9 +194,14 @@ impl<'h, 'stmt, H: BinaryResultSetHandler> Exec<'h, 'stmt, H> {
         Self {
             state: ExecState::Start,
             handler,
+            handler_error: None,
             stmt,
             cache_metadata,
         }
+    }
+
+    pub(crate) fn take_handler_error(&mut self) -> Option<Error> {
+        self.handler_error.take()
     }
 }
 
@@ -230,7 +237,9 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         use crate::protocol::response::OkPayload;
 
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
-                        self.handler.no_result_set(ok_bytes)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.no_result_set(ok_bytes)
+                        });
 
                         // Check if there are more results to come
                         if ok_payload
@@ -259,7 +268,9 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         } else {
                             // No metadata from server, use cached definitions
                             if let Some(cols) = self.stmt.column_definitions() {
-                                self.handler.resultset_start(cols)?;
+                                call_handler(&mut self.handler_error, || {
+                                    self.handler.resultset_start(cols)
+                                });
                                 self.state = ExecState::ReadingRows { num_columns };
                                 Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
                             } else {
@@ -282,7 +293,9 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                 )?;
 
                 // Cache the column definitions in the prepared statement
-                self.handler.resultset_start(column_defs.definitions())?;
+                call_handler(&mut self.handler_error, || {
+                    self.handler.resultset_start(column_defs.definitions())
+                });
                 self.stmt.set_column_definitions(column_defs);
 
                 // Move to reading rows
@@ -300,7 +313,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         let cols = self.stmt.column_definitions().ok_or_else(|| {
                             Error::ProtocolBug(eyre!("no column definitions while reading rows"))
                         })?;
-                        self.handler.row(cols, row)?;
+                        call_handler(&mut self.handler_error, || self.handler.row(cols, row));
                         Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
                     }
                     0xFE => {
@@ -311,7 +324,9 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         let eof_bytes = OkPayloadBytes(payload);
                         eof_bytes.assert_eof()?;
                         let ok_payload = OkPayload::try_from(eof_bytes)?;
-                        self.handler.resultset_end(eof_bytes)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.resultset_end(eof_bytes)
+                        });
 
                         // Check if there are more results to come
                         if ok_payload
@@ -327,6 +342,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                             Ok(Action::Finished)
                         }
                     }
+                    0xFF => Err(ErrPayloadBytes(payload))?,
                     header => Err(Error::ProtocolBug(eyre!(
                         "unexpected row packet header: 0x{:02X}",
                         header

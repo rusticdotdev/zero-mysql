@@ -6,6 +6,8 @@ use crate::protocol::{response::ErrPayload, response::ErrPayloadBytes};
 
 pub type Result<T> = core::result::Result<T, Error>;
 
+const ER_CLIENT_INTERACTION_TIMEOUT: u16 = 4031;
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("Invalid usage: {0}")]
@@ -53,23 +55,10 @@ impl Error {
     }
 
     /// Returns true if the error indicates the connection is broken and cannot be reused.
-    ///
-    /// This is conservative - returns true (broken) when in doubt.
-    pub fn is_conn_broken(&self) -> bool {
+    pub fn is_connection_broken(&self) -> bool {
         match self {
-            Error::Server(err_payload) => {
-                match err_payload.sql_state.as_str() {
-                    // Integrity errors - connection still usable
-                    "23000" => false,
-                    // Data errors - connection still usable
-                    "22001" | "22003" | "22007" | "22012" => false,
-                    // Programming errors - connection still usable
-                    "42000" | "42S02" | "42S22" => false,
-                    // Not supported - connection still usable
-                    "0A000" => false,
-                    // Everything else - assume broken
-                    _ => true,
-                }
+            Error::Server(err) => {
+                err.sql_state.starts_with("08") || err.error_code == ER_CLIENT_INTERACTION_TIMEOUT
             }
             Error::InvalidUsage(_) | Error::Encode(_) | Error::Decode(_) => false,
             Error::InvalidOpts(_)
@@ -86,5 +75,29 @@ impl Error {
 impl<Src, Dst: ?Sized> From<zerocopy::CastError<Src, Dst>> for Error {
     fn from(err: zerocopy::CastError<Src, Dst>) -> Self {
         Self::ProtocolBug(color_eyre::eyre::eyre!("{:#?}", err))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_error_is_connection_broken() {
+        for (error_code, sql_state, broken) in [
+            (1053, "08S01", true),
+            (1153, "08S01", true),
+            (4031, "HY000", true),
+            (1050, "42S01", false),
+            (1205, "HY000", false),
+            (1213, "40001", false),
+        ] {
+            let error = Error::Server(ErrPayload {
+                error_code,
+                sql_state: sql_state.to_string(),
+                message: String::new(),
+            });
+            assert_eq!(error.is_connection_broken(), broken, "{error}");
+        }
     }
 }

@@ -7,7 +7,7 @@ pub mod text;
 pub mod utility;
 
 use crate::buffer::BufferSet;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 pub use column_definition::ColumnDefinition;
 pub use column_definition::ColumnDefinitionBytes;
@@ -28,6 +28,24 @@ pub enum Action<'buf> {
 pub trait StateMachine {
     /// Process the packet in the buffer set and return the next action to perform.
     fn step<'buf>(&mut self, buffer_set: &'buf mut BufferSet) -> Result<Action<'buf>>;
+}
+
+fn call_handler(handler_error: &mut Option<Error>, call: impl FnOnce() -> Result<()>) {
+    match handler_error {
+        Some(_) => {}
+        None => *handler_error = call().err(),
+    }
+}
+
+pub(crate) fn merge_handler_error(
+    library_result: Result<()>,
+    handler_error: Option<Error>,
+) -> Result<()> {
+    match (library_result, handler_error) {
+        (Err(error), _) if error.is_connection_broken() => Err(error),
+        (_, Some(handler_error)) => Err(handler_error),
+        (library_result, None) => library_result,
+    }
 }
 
 #[cfg(test)]

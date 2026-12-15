@@ -4,6 +4,7 @@ use crate::error::{Error, Result, eyre};
 use crate::protocol::TextRowPayload;
 use crate::protocol::command::ColumnDefinitions;
 use crate::protocol::command::StateMachine;
+use crate::protocol::command::call_handler;
 use crate::protocol::primitive::*;
 use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
 
@@ -75,6 +76,7 @@ enum QueryState {
 pub struct Query<'h, H> {
     state: QueryState,
     handler: &'h mut H,
+    handler_error: Option<Error>,
     column_defs: Option<ColumnDefinitions>,
 }
 
@@ -84,8 +86,13 @@ impl<'h, H: TextResultSetHandler> Query<'h, H> {
         Self {
             state: QueryState::Start,
             handler,
+            handler_error: None,
             column_defs: None,
         }
+    }
+
+    pub(crate) fn take_handler_error(&mut self) -> Option<Error> {
+        self.handler_error.take()
     }
 }
 
@@ -121,7 +128,9 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                         use crate::protocol::response::OkPayload;
 
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
-                        self.handler.no_result_set(ok_bytes)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.no_result_set(ok_bytes)
+                        });
 
                         // Check if there are more results to come
                         if ok_payload
@@ -153,7 +162,9 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                     std::mem::take(&mut buffer_set.column_definition_buffer),
                 )?;
 
-                self.handler.resultset_start(column_defs.definitions())?;
+                call_handler(&mut self.handler_error, || {
+                    self.handler.resultset_start(column_defs.definitions())
+                });
                 self.column_defs = Some(column_defs);
                 self.state = QueryState::ReadingRows;
                 Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
@@ -176,7 +187,9 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
 
                         let ok_bytes = OkPayloadBytes(payload);
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
-                        self.handler.resultset_end(ok_bytes)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.resultset_end(ok_bytes)
+                        });
 
                         // Check if there are more results to come
                         if ok_payload
@@ -197,7 +210,9 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                             Error::ProtocolBug(eyre!("no column definitions while reading rows"))
                         })?;
                         let row = TextRowPayload(payload);
-                        self.handler.row(cols.definitions(), row)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.row(cols.definitions(), row)
+                        });
                         Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
                     }
                 }

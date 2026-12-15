@@ -9,6 +9,7 @@ use crate::protocol::command::Action;
 use crate::protocol::command::ColumnDefinition;
 use crate::protocol::command::StateMachine;
 use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, write_bulk_execute};
+use crate::protocol::command::merge_handler_error;
 use crate::protocol::command::prepared::Exec;
 use crate::protocol::command::prepared::write_execute;
 use crate::protocol::command::prepared::{read_prepare_ok, write_prepare};
@@ -199,14 +200,15 @@ impl Conn {
         self.is_broken
     }
 
-    #[inline]
-    fn check_error<T>(&mut self, result: Result<T>) -> Result<T> {
-        if let Err(e) = &result
-            && e.is_conn_broken()
-        {
-            self.is_broken = true;
+    fn mark_broken_on_drop<'a>(
+        &'a mut self,
+    ) -> Result<std::mem::DropGuard<&'a mut Self, impl FnOnce(&'a mut Self)>> {
+        match self.is_broken {
+            true => Err(Error::ConnectionBroken),
+            false => Ok(std::mem::DropGuard::new(self, |conn: &'a mut Self| {
+                conn.is_broken = true
+            })),
         }
-        result
     }
 
     /// Try to upgrade to Unix socket connection.
@@ -265,18 +267,13 @@ impl Conn {
 
     /// Returns `Ok(statement_id)` on success
     pub fn prepare(&mut self, sql: &str) -> Result<PreparedStatement> {
-        let result = self.prepare_inner(sql);
-        self.check_error(result)
-    }
-
-    fn prepare_inner(&mut self, sql: &str) -> Result<PreparedStatement> {
         use crate::protocol::command::ColumnDefinitions;
 
         self.buffer_set.read_buffer.clear();
 
         write_prepare(self.buffer_set.new_write_buffer(), sql);
 
-        let mut guard = std::mem::DropGuard::new(&mut *self, |conn| conn.is_broken = true);
+        let mut guard = self.mark_broken_on_drop()?;
         let conn: &mut Self = &mut guard;
         conn.write_payload()?;
         let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer)?;
@@ -285,8 +282,7 @@ impl Conn {
             !conn.buffer_set.read_buffer.is_empty() && conn.buffer_set.read_buffer[0] == 0xFF,
         ) {
             let error = Error::from(ErrPayloadBytes(&conn.buffer_set.read_buffer));
-            // A server ERR packet ends the response, so the connection stays usable.
-            if matches!(error, Error::Server(_)) {
+            if !error.is_connection_broken() {
                 std::mem::DropGuard::dismiss(guard);
             }
             return Err(error);
@@ -329,15 +325,14 @@ impl Conn {
 
     /// Send the request in the write buffer and drive a state machine to completion.
     fn drive<S: StateMachine>(&mut self, state_machine: &mut S) -> Result<()> {
-        let mut guard = std::mem::DropGuard::new(&mut *self, |conn| conn.is_broken = true);
+        let mut guard = self.mark_broken_on_drop()?;
         let conn: &mut Self = &mut guard;
         conn.write_payload()?;
         loop {
             let action = match state_machine.step(&mut conn.buffer_set) {
                 Ok(action) => action,
                 Err(error) => {
-                    // A server ERR packet ends the response, so the connection stays usable.
-                    if matches!(error, Error::Server(_)) {
+                    if !error.is_connection_broken() {
                         std::mem::DropGuard::dismiss(guard);
                     }
                     return Err(error);
@@ -376,26 +371,13 @@ impl Conn {
         P: Params,
         H: BinaryResultSetHandler,
     {
-        let result = self.exec_inner(stmt, params, handler);
-        self.check_error(result)
-    }
-
-    fn exec_inner<'conn, P, H>(
-        &'conn mut self,
-        stmt: &'conn mut PreparedStatement,
-        params: P,
-        handler: &mut H,
-    ) -> Result<()>
-    where
-        P: Params,
-        H: BinaryResultSetHandler,
-    {
         write_execute(self.buffer_set.new_write_buffer(), stmt.id(), params)?;
         let cache_metadata = self
             .mariadb_capabilities
             .contains(crate::constant::MariadbCapabilityFlags::MARIADB_CLIENT_CACHE_METADATA);
         let mut exec = Exec::new(handler, stmt, cache_metadata);
-        self.drive(&mut exec)
+        let result = self.drive(&mut exec);
+        merge_handler_error(result, exec.take_handler_error())
     }
 
     /// Execute a bulk prepared statement with a result set handler.
@@ -414,26 +396,10 @@ impl Conn {
         I: Params,
         H: BinaryResultSetHandler,
     {
-        let result = self.exec_bulk_insert_or_update_inner(stmt, params, flags, handler);
-        self.check_error(result)
-    }
-
-    fn exec_bulk_insert_or_update_inner<P, I, H>(
-        &mut self,
-        stmt: &mut PreparedStatement,
-        params: P,
-        flags: BulkFlags,
-        handler: &mut H,
-    ) -> Result<()>
-    where
-        P: BulkParamsSet + IntoIterator<Item = I>,
-        I: Params,
-        H: BinaryResultSetHandler,
-    {
         if !self.is_mariadb() {
             // Fallback to multiple exec_drop for non-MariaDB servers
             for param in params {
-                self.exec_inner(stmt, param, &mut DropHandler::default())?;
+                self.exec(stmt, param, &mut DropHandler::default())?;
             }
             Ok(())
         } else {
@@ -443,25 +409,13 @@ impl Conn {
                 .mariadb_capabilities
                 .contains(crate::constant::MariadbCapabilityFlags::MARIADB_CLIENT_CACHE_METADATA);
             let mut bulk_exec = BulkExec::new(handler, stmt, cache_metadata);
-            self.drive(&mut bulk_exec)
+            let result = self.drive(&mut bulk_exec);
+            merge_handler_error(result, bulk_exec.take_handler_error())
         }
     }
 
     /// Execute a prepared statement and return only the first row, dropping the rest.
     pub fn exec_first<Row, P>(
-        &mut self,
-        stmt: &mut PreparedStatement,
-        params: P,
-    ) -> Result<Option<Row>>
-    where
-        Row: for<'buf> crate::raw::FromRow<'buf>,
-        P: Params,
-    {
-        let result = self.exec_first_inner(stmt, params);
-        self.check_error(result)
-    }
-
-    fn exec_first_inner<Row, P>(
         &mut self,
         stmt: &mut PreparedStatement,
         params: P,
@@ -572,43 +526,27 @@ impl Conn {
     where
         H: TextResultSetHandler,
     {
-        let result = self.query_inner(sql, handler);
-        self.check_error(result)
-    }
-
-    fn query_inner<H>(&mut self, sql: &str, handler: &mut H) -> Result<()>
-    where
-        H: TextResultSetHandler,
-    {
         write_query(self.buffer_set.new_write_buffer(), sql);
         let mut query = Query::new(handler);
-        self.drive(&mut query)
+        let result = self.drive(&mut query);
+        merge_handler_error(result, query.take_handler_error())
     }
 
     /// Execute a text protocol SQL query and discard the result
     pub fn query_drop(&mut self, sql: &str) -> Result<()> {
-        let result = self.query_drop_inner(sql);
-        self.check_error(result)
-    }
-
-    fn query_drop_inner(&mut self, sql: &str) -> Result<()> {
         write_query(self.buffer_set.new_write_buffer(), sql);
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
-        self.drive(&mut query)
+        let result = self.drive(&mut query);
+        merge_handler_error(result, query.take_handler_error())
     }
 
     /// Send a ping to the server to check if the connection is alive
     ///
     /// This sends a COM_PING command to the MySQL server and waits for an OK response.
     pub fn ping(&mut self) -> Result<()> {
-        let result = self.ping_inner();
-        self.check_error(result)
-    }
-
-    fn ping_inner(&mut self) -> Result<()> {
         write_ping(self.buffer_set.new_write_buffer());
-        let mut guard = std::mem::DropGuard::new(&mut *self, |conn| conn.is_broken = true);
+        let mut guard = self.mark_broken_on_drop()?;
         let conn: &mut Self = &mut guard;
         conn.write_payload()?;
         conn.buffer_set.read_buffer.clear();
@@ -619,13 +557,8 @@ impl Conn {
 
     /// Reset the connection to its initial state
     pub fn reset(&mut self) -> Result<()> {
-        let result = self.reset_inner();
-        self.check_error(result)
-    }
-
-    fn reset_inner(&mut self) -> Result<()> {
         write_reset_connection(self.buffer_set.new_write_buffer());
-        let mut guard = std::mem::DropGuard::new(&mut *self, |conn| conn.is_broken = true);
+        let mut guard = self.mark_broken_on_drop()?;
         let conn: &mut Self = &mut guard;
         conn.write_payload()?;
         conn.buffer_set.read_buffer.clear();

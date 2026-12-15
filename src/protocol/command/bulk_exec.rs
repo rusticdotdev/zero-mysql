@@ -4,6 +4,7 @@ use crate::constant::CommandByte;
 use crate::error::{Error, Result, eyre};
 use crate::protocol::command::ColumnDefinitions;
 use crate::protocol::command::StateMachine;
+use crate::protocol::command::call_handler;
 use crate::protocol::command::prepared::read_binary_row;
 use crate::protocol::primitive::*;
 use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
@@ -111,6 +112,7 @@ enum BulkExecState {
 pub struct BulkExec<'h, 'stmt, H> {
     state: BulkExecState,
     handler: &'h mut H,
+    handler_error: Option<Error>,
     stmt: &'stmt mut PreparedStatement,
     cache_metadata: bool,
 }
@@ -124,9 +126,14 @@ impl<'h, 'stmt, H: BinaryResultSetHandler> BulkExec<'h, 'stmt, H> {
         Self {
             state: BulkExecState::Start,
             handler,
+            handler_error: None,
             stmt,
             cache_metadata,
         }
+    }
+
+    pub(crate) fn take_handler_error(&mut self) -> Option<Error> {
+        self.handler_error.take()
     }
 }
 
@@ -148,7 +155,9 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
 
                 match response {
                     BulkExecuteResponse::Ok(ok_bytes) => {
-                        self.handler.no_result_set(ok_bytes)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.no_result_set(ok_bytes)
+                        });
                         self.state = BulkExecState::Finished;
                         Ok(Action::Finished)
                     }
@@ -165,7 +174,9 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                         } else {
                             // No metadata from server, use cached definitions
                             if let Some(cache) = self.stmt.column_definitions() {
-                                self.handler.resultset_start(cache)?;
+                                call_handler(&mut self.handler_error, || {
+                                    self.handler.resultset_start(cache)
+                                });
                                 self.state = BulkExecState::ReadingRows { num_columns };
                                 Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
                             } else {
@@ -188,7 +199,9 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                 )?;
 
                 // Cache the column definitions in the prepared statement
-                self.handler.resultset_start(column_defs.definitions())?;
+                call_handler(&mut self.handler_error, || {
+                    self.handler.resultset_start(column_defs.definitions())
+                });
                 self.stmt.set_column_definitions(column_defs);
 
                 // Move to reading rows
@@ -206,15 +219,18 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                         let cols = self.stmt.column_definitions().ok_or_else(|| {
                             Error::ProtocolBug(eyre!("no column definitions while reading rows"))
                         })?;
-                        self.handler.row(cols, row)?;
+                        call_handler(&mut self.handler_error, || self.handler.row(cols, row));
                         Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
                     }
                     0xFE => {
                         let eof_bytes = OkPayloadBytes(payload);
-                        self.handler.resultset_end(eof_bytes)?;
+                        call_handler(&mut self.handler_error, || {
+                            self.handler.resultset_end(eof_bytes)
+                        });
                         self.state = BulkExecState::Finished;
                         Ok(Action::Finished)
                     }
+                    0xFF => Err(ErrPayloadBytes(payload))?,
                     header => Err(Error::ProtocolBug(eyre!(
                         "unexpected row packet header: 0x{:02X}",
                         header

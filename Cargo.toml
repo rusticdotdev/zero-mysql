@@ -169,6 +169,10 @@ name = "compio_transaction"
 required-features = ["compio"]
 
 [[test]]
+name = "compio_error_recovery"
+required-features = ["compio"]
+
+[[test]]
 name = "diesel_crud"
 required-features = ["diesel"]
 
