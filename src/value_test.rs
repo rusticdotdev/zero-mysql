@@ -74,7 +74,7 @@ fn value_parse_float_double() -> crate::error::Result<()> {
     let data = 3.12f32.to_le_bytes();
     let (value, rest) = parse_value::<Value>(&col, false, &data)?;
     let Value::Float(f) = value else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Float value"
         )));
     };
@@ -87,7 +87,7 @@ fn value_parse_float_double() -> crate::error::Result<()> {
     let data2 = std::f64::consts::PI.to_le_bytes();
     let (value2, rest2) = parse_value::<Value>(&col2, false, &data2)?;
     let Value::Double(d) = value2 else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Double value"
         )));
     };
@@ -115,7 +115,7 @@ fn value_parse_datetime() -> crate::error::Result<()> {
     data2.push(25); // day
     let (value2, rest2) = parse_value::<Value>(&col, false, &data2)?;
     let Value::Datetime4(ts) = value2 else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Datetime4 value"
         )));
     };
@@ -134,7 +134,7 @@ fn value_parse_datetime() -> crate::error::Result<()> {
     data3.push(45); // second
     let (value3, rest3) = parse_value::<Value>(&col, false, &data3)?;
     let Value::Datetime7(ts2) = value3 else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Datetime7 value"
         )));
     };
@@ -166,7 +166,7 @@ fn value_parse_date() -> crate::error::Result<()> {
     data2.push(25); // day
     let (value2, rest2) = parse_value::<Value>(&col, false, &data2)?;
     let Value::Date4(ts) = value2 else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Date4 value, got {:?}",
             value2
         )));
@@ -198,7 +198,7 @@ fn value_parse_time() -> crate::error::Result<()> {
     data2.push(45); // second
     let (value2, rest2) = parse_value::<Value>(&col, false, &data2)?;
     let Value::Time8(time) = value2 else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Time8 value"
         )));
     };
@@ -221,7 +221,7 @@ fn value_parse_string() -> crate::error::Result<()> {
     data.extend_from_slice(b"Hello");
     let (value, rest) = parse_value::<Value>(&col, false, &data)?;
     let Value::Byte(bytes) = value else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Byte value"
         )));
     };
@@ -240,7 +240,7 @@ fn value_parse_blob() -> crate::error::Result<()> {
     data.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
     let (value, rest) = parse_value::<Value>(&col, false, &data)?;
     let Value::Byte(bytes) = value else {
-        return Err(crate::error::Error::LibraryBug(crate::error::eyre!(
+        return Err(crate::error::Error::ProtocolBug(crate::error::eyre!(
             "Expected Byte value"
         )));
     };

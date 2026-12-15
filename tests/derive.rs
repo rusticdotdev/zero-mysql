@@ -256,7 +256,7 @@ fn strict_mode_unknown_column() -> Result<(), zero_mysql::error::Error> {
     let result: Result<Vec<StrictUser>, _> = conn.exec_collect(&mut stmt2, ());
 
     let err = check_err!(result);
-    check!(err.to_string().contains("Unknown column"));
+    check!(err.to_string().contains("unknown column"));
 
     Ok(())
 }
@@ -281,7 +281,7 @@ fn missing_column() -> Result<(), zero_mysql::error::Error> {
     let result: Result<Vec<User>, _> = conn.exec_collect(&mut stmt2, ());
 
     let err = check_err!(result);
-    check!(err.to_string().contains("Missing column"));
+    check!(err.to_string().contains("missing column"));
 
     Ok(())
 }

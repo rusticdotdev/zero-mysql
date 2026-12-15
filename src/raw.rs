@@ -21,161 +21,161 @@ const BINARY_CHARSET: u16 = 63;
 /// return `Err` for unsupported conversions.
 pub trait FromRawValue<'buf>: Sized {
     fn from_null() -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type NULL to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_i8(_v: i8) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type TINYINT (i8) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_i16(_v: i16) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type SMALLINT (i16) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_i32(_v: i32) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type INT (i32) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_i64(_v: i64) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type BIGINT (i64) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_u8(_v: u8) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type TINYINT UNSIGNED (u8) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_u16(_v: u16) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type SMALLINT UNSIGNED (u16) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_u32(_v: u32) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type INT UNSIGNED (u32) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_u64(_v: u64) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type BIGINT UNSIGNED (u64) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_float(_v: f32) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type FLOAT (f32) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_double(_v: f64) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DOUBLE (f64) to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_bytes(_v: &'buf [u8]) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type BYTES to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_str(_v: &'buf [u8]) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type STRING to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_decimal(_v: &'buf [u8]) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DECIMAL to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_date0() -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DATE to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_date4(_v: &'buf Timestamp4) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DATE to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_datetime0() -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DATETIME to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_datetime4(_v: &'buf Timestamp4) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DATETIME to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_datetime7(_v: &'buf Timestamp7) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DATETIME to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_datetime11(_v: &'buf Timestamp11) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type DATETIME to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_time0() -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type TIME to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_time8(_v: &'buf Time8) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type TIME to {}",
             std::any::type_name::<Self>()
         )))
     }
 
     fn from_time12(_v: &'buf Time12) -> Result<Self> {
-        Err(Error::BadUsageError(format!(
+        Err(Error::Decode(format!(
             "Cannot decode MySQL type TIME to {}",
             std::any::type_name::<Self>()
         )))
@@ -261,7 +261,7 @@ pub fn parse_value<'buf, T: FromRawValue<'buf>>(
                     rest = &rest[4..];
                     Ok((T::from_date4(ts)?, rest))
                 }
-                _ => Err(Error::LibraryBug(eyre!("invalid date length: {}", len))),
+                _ => Err(Error::ProtocolBug(eyre!("invalid date length: {}", len))),
             }
         }
 
@@ -276,25 +276,28 @@ pub fn parse_value<'buf, T: FromRawValue<'buf>>(
                 4 => {
                     let (chunk, tail) = rest
                         .split_first_chunk::<4>()
-                        .ok_or_else(|| Error::LibraryBug(eyre!("truncated datetime4")))?;
+                        .ok_or_else(|| Error::ProtocolBug(eyre!("truncated datetime4")))?;
                     let ts = Timestamp4::ref_from_bytes(chunk)?;
                     Ok((T::from_datetime4(ts)?, tail))
                 }
                 7 => {
                     let (chunk, tail) = rest
                         .split_first_chunk::<7>()
-                        .ok_or_else(|| Error::LibraryBug(eyre!("truncated datetime7")))?;
+                        .ok_or_else(|| Error::ProtocolBug(eyre!("truncated datetime7")))?;
                     let ts = Timestamp7::ref_from_bytes(chunk)?;
                     Ok((T::from_datetime7(ts)?, tail))
                 }
                 11 => {
                     let (chunk, tail) = rest
                         .split_first_chunk::<11>()
-                        .ok_or_else(|| Error::LibraryBug(eyre!("truncated datetime11")))?;
+                        .ok_or_else(|| Error::ProtocolBug(eyre!("truncated datetime11")))?;
                     let ts = Timestamp11::ref_from_bytes(chunk)?;
                     Ok((T::from_datetime11(ts)?, tail))
                 }
-                _ => Err(Error::LibraryBug(eyre!("invalid datetime length: {}", len))),
+                _ => Err(Error::ProtocolBug(eyre!(
+                    "invalid datetime length: {}",
+                    len
+                ))),
             }
         }
 
@@ -306,18 +309,18 @@ pub fn parse_value<'buf, T: FromRawValue<'buf>>(
                 8 => {
                     let (chunk, tail) = rest
                         .split_first_chunk::<8>()
-                        .ok_or_else(|| Error::LibraryBug(eyre!("truncated time8")))?;
+                        .ok_or_else(|| Error::ProtocolBug(eyre!("truncated time8")))?;
                     let time = Time8::ref_from_bytes(chunk)?;
                     Ok((T::from_time8(time)?, tail))
                 }
                 12 => {
                     let (chunk, tail) = rest
                         .split_first_chunk::<12>()
-                        .ok_or_else(|| Error::LibraryBug(eyre!("truncated time12")))?;
+                        .ok_or_else(|| Error::ProtocolBug(eyre!("truncated time12")))?;
                     let time = Time12::ref_from_bytes(chunk)?;
                     Ok((T::from_time12(time)?, tail))
                 }
-                _ => Err(Error::LibraryBug(eyre!("invalid time length: {}", len))),
+                _ => Err(Error::ProtocolBug(eyre!("invalid time length: {}", len))),
             }
         }
 
@@ -656,17 +659,16 @@ impl FromRawValue<'_> for Vec<u8> {
 
 impl<'a> FromRawValue<'a> for &'a str {
     fn from_str(v: &'a [u8]) -> Result<Self> {
-        from_utf8(v).map_err(|e| {
-            Error::BadUsageError(format!("Cannot decode MySQL type STRING to &str: {}", e))
-        })
+        from_utf8(v)
+            .map_err(|e| Error::Decode(format!("Cannot decode MySQL type STRING to &str: {}", e)))
     }
 }
 
 impl FromRawValue<'_> for String {
     fn from_str(v: &[u8]) -> Result<Self> {
-        from_utf8(v).map(|s| s.to_owned()).map_err(|e| {
-            Error::BadUsageError(format!("Cannot decode MySQL type STRING to String: {}", e))
-        })
+        from_utf8(v)
+            .map(|s| s.to_owned())
+            .map_err(|e| Error::Decode(format!("Cannot decode MySQL type STRING to String: {}", e)))
     }
 }
 
@@ -777,7 +779,7 @@ macro_rules! impl_from_row_tuple {
                 let null_bitmap = row.null_bitmap();
                 $(
                     let col = cols.get($idx)
-                        .ok_or_else(|| Error::LibraryBug(eyre!(
+                        .ok_or_else(|| Error::Decode(format!(
                             "from_row: column index {} out of bounds (got {} columns)",
                             $idx, cols.len()
                         )))?;
@@ -811,16 +813,15 @@ impl_from_row_tuple!(0: A, 1: B, 2: C, 3: D, 4: E, 5: F, 6: G, 7: H, 8: I, 9: J,
 #[cfg(feature = "with-uuid")]
 impl FromRawValue<'_> for uuid::Uuid {
     fn from_str(v: &[u8]) -> Result<Self> {
-        let s = from_utf8(v).map_err(|e| {
-            Error::BadUsageError(format!("Cannot decode MySQL STRING to UUID: {}", e))
-        })?;
+        let s = from_utf8(v)
+            .map_err(|e| Error::Decode(format!("Cannot decode MySQL STRING to UUID: {}", e)))?;
         uuid::Uuid::parse_str(s)
-            .map_err(|e| Error::BadUsageError(format!("Cannot parse UUID from '{}': {}", s, e)))
+            .map_err(|e| Error::Decode(format!("Cannot parse UUID from '{}': {}", s, e)))
     }
 
     fn from_bytes(v: &[u8]) -> Result<Self> {
         uuid::Uuid::from_slice(v)
-            .map_err(|e| Error::BadUsageError(format!("Cannot decode MySQL BINARY to UUID: {}", e)))
+            .map_err(|e| Error::Decode(format!("Cannot decode MySQL BINARY to UUID: {}", e)))
     }
 }
 
@@ -830,7 +831,7 @@ impl FromRawValue<'_> for uuid::Uuid {
 
 #[cfg(feature = "with-jiff")]
 fn jiff_date(year: u16, month: u8, day: u8) -> Result<jiff::civil::Date> {
-    let invalid = || Error::BadUsageError(format!("Invalid date: {}-{}-{}", year, month, day));
+    let invalid = || Error::Decode(format!("Invalid date: {}-{}-{}", year, month, day));
     let (Ok(jiff_year), Ok(jiff_month), Ok(jiff_day)) =
         (i16::try_from(year), i8::try_from(month), i8::try_from(day))
     else {
@@ -854,7 +855,7 @@ fn jiff_time(hour: u8, minute: u8, second: u8, microsecond: u32) -> Option<jiff:
 #[cfg(feature = "with-jiff")]
 impl FromRawValue<'_> for jiff::civil::Date {
     fn from_date0() -> Result<Self> {
-        Err(Error::BadUsageError(
+        Err(Error::Decode(
             "Cannot decode zero DATE to jiff::civil::Date".to_string(),
         ))
     }
@@ -872,12 +873,12 @@ impl FromRawValue<'_> for jiff::civil::Time {
 
     fn from_time8(v: &Time8) -> Result<Self> {
         if v.is_negative() || v.days() > 0 {
-            return Err(Error::BadUsageError(
+            return Err(Error::Decode(
                 "Cannot decode TIME with days or negative to jiff::civil::Time".to_string(),
             ));
         }
         jiff_time(v.hour, v.minute, v.second, 0).ok_or_else(|| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid time: {}:{}:{}",
                 v.hour, v.minute, v.second
             ))
@@ -886,12 +887,12 @@ impl FromRawValue<'_> for jiff::civil::Time {
 
     fn from_time12(v: &Time12) -> Result<Self> {
         if v.is_negative() || v.days() > 0 {
-            return Err(Error::BadUsageError(
+            return Err(Error::Decode(
                 "Cannot decode TIME with days or negative to jiff::civil::Time".to_string(),
             ));
         }
         jiff_time(v.hour, v.minute, v.second, v.microsecond()).ok_or_else(|| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid time: {}:{}:{}.{}",
                 v.hour,
                 v.minute,
@@ -905,7 +906,7 @@ impl FromRawValue<'_> for jiff::civil::Time {
 #[cfg(feature = "with-jiff")]
 impl FromRawValue<'_> for jiff::civil::DateTime {
     fn from_datetime0() -> Result<Self> {
-        Err(Error::BadUsageError(
+        Err(Error::Decode(
             "Cannot decode zero DATETIME to jiff::civil::DateTime".to_string(),
         ))
     }
@@ -918,7 +919,7 @@ impl FromRawValue<'_> for jiff::civil::DateTime {
     fn from_datetime7(v: &Timestamp7) -> Result<Self> {
         let date = jiff_date(v.year(), v.month, v.day)?;
         let time = jiff_time(v.hour, v.minute, v.second, 0).ok_or_else(|| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid time: {}:{}:{}",
                 v.hour, v.minute, v.second
             ))
@@ -929,7 +930,7 @@ impl FromRawValue<'_> for jiff::civil::DateTime {
     fn from_datetime11(v: &Timestamp11) -> Result<Self> {
         let date = jiff_date(v.year(), v.month, v.day)?;
         let time = jiff_time(v.hour, v.minute, v.second, v.microsecond()).ok_or_else(|| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid datetime: {}-{}-{} {}:{}:{}.{}",
                 v.year(),
                 v.month,
@@ -951,16 +952,16 @@ impl FromRawValue<'_> for jiff::civil::DateTime {
 #[cfg(feature = "with-time")]
 impl FromRawValue<'_> for time::Date {
     fn from_date0() -> Result<Self> {
-        Err(Error::BadUsageError(
+        Err(Error::Decode(
             "Cannot decode zero DATE to time::Date".to_string(),
         ))
     }
 
     fn from_date4(v: &Timestamp4) -> Result<Self> {
         let month = time::Month::try_from(v.month)
-            .map_err(|e| Error::BadUsageError(format!("Invalid month {}: {}", v.month, e)))?;
+            .map_err(|e| Error::Decode(format!("Invalid month {}: {}", v.month, e)))?;
         time::Date::from_calendar_date(v.year() as i32, month, v.day).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid date {}-{}-{}: {}",
                 v.year(),
                 v.month,
@@ -979,12 +980,12 @@ impl FromRawValue<'_> for time::Time {
 
     fn from_time8(v: &Time8) -> Result<Self> {
         if v.is_negative() || v.days() > 0 {
-            return Err(Error::BadUsageError(
+            return Err(Error::Decode(
                 "Cannot decode TIME with days or negative to time::Time".to_string(),
             ));
         }
         time::Time::from_hms(v.hour, v.minute, v.second).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid time {}:{}:{}: {}",
                 v.hour, v.minute, v.second, e
             ))
@@ -993,12 +994,12 @@ impl FromRawValue<'_> for time::Time {
 
     fn from_time12(v: &Time12) -> Result<Self> {
         if v.is_negative() || v.days() > 0 {
-            return Err(Error::BadUsageError(
+            return Err(Error::Decode(
                 "Cannot decode TIME with days or negative to time::Time".to_string(),
             ));
         }
         time::Time::from_hms_micro(v.hour, v.minute, v.second, v.microsecond()).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid time {}:{}:{}.{}: {}",
                 v.hour,
                 v.minute,
@@ -1013,16 +1014,16 @@ impl FromRawValue<'_> for time::Time {
 #[cfg(feature = "with-time")]
 impl FromRawValue<'_> for time::PrimitiveDateTime {
     fn from_datetime0() -> Result<Self> {
-        Err(Error::BadUsageError(
+        Err(Error::Decode(
             "Cannot decode zero DATETIME to time::PrimitiveDateTime".to_string(),
         ))
     }
 
     fn from_datetime4(v: &Timestamp4) -> Result<Self> {
         let month = time::Month::try_from(v.month)
-            .map_err(|e| Error::BadUsageError(format!("Invalid month {}: {}", v.month, e)))?;
+            .map_err(|e| Error::Decode(format!("Invalid month {}: {}", v.month, e)))?;
         let date = time::Date::from_calendar_date(v.year() as i32, month, v.day).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid date {}-{}-{}: {}",
                 v.year(),
                 v.month,
@@ -1035,9 +1036,9 @@ impl FromRawValue<'_> for time::PrimitiveDateTime {
 
     fn from_datetime7(v: &Timestamp7) -> Result<Self> {
         let month = time::Month::try_from(v.month)
-            .map_err(|e| Error::BadUsageError(format!("Invalid month {}: {}", v.month, e)))?;
+            .map_err(|e| Error::Decode(format!("Invalid month {}: {}", v.month, e)))?;
         let date = time::Date::from_calendar_date(v.year() as i32, month, v.day).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid date {}-{}-{}: {}",
                 v.year(),
                 v.month,
@@ -1046,7 +1047,7 @@ impl FromRawValue<'_> for time::PrimitiveDateTime {
             ))
         })?;
         let time = time::Time::from_hms(v.hour, v.minute, v.second).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid time {}:{}:{}: {}",
                 v.hour, v.minute, v.second, e
             ))
@@ -1056,9 +1057,9 @@ impl FromRawValue<'_> for time::PrimitiveDateTime {
 
     fn from_datetime11(v: &Timestamp11) -> Result<Self> {
         let month = time::Month::try_from(v.month)
-            .map_err(|e| Error::BadUsageError(format!("Invalid month {}: {}", v.month, e)))?;
+            .map_err(|e| Error::Decode(format!("Invalid month {}: {}", v.month, e)))?;
         let date = time::Date::from_calendar_date(v.year() as i32, month, v.day).map_err(|e| {
-            Error::BadUsageError(format!(
+            Error::Decode(format!(
                 "Invalid date {}-{}-{}: {}",
                 v.year(),
                 v.month,
@@ -1068,7 +1069,7 @@ impl FromRawValue<'_> for time::PrimitiveDateTime {
         })?;
         let time = time::Time::from_hms_micro(v.hour, v.minute, v.second, v.microsecond())
             .map_err(|e| {
-                Error::BadUsageError(format!(
+                Error::Decode(format!(
                     "Invalid time {}:{}:{}.{}: {}",
                     v.hour,
                     v.minute,
@@ -1088,11 +1089,10 @@ impl FromRawValue<'_> for time::PrimitiveDateTime {
 #[cfg(feature = "with-rust-decimal")]
 impl FromRawValue<'_> for rust_decimal::Decimal {
     fn from_decimal(v: &[u8]) -> Result<Self> {
-        let s = from_utf8(v).map_err(|e| {
-            Error::BadUsageError(format!("Cannot decode MySQL DECIMAL to string: {}", e))
-        })?;
+        let s = from_utf8(v)
+            .map_err(|e| Error::Decode(format!("Cannot decode MySQL DECIMAL to string: {}", e)))?;
         s.parse()
-            .map_err(|e| Error::BadUsageError(format!("Cannot parse Decimal from '{}': {}", s, e)))
+            .map_err(|e| Error::Decode(format!("Cannot parse Decimal from '{}': {}", s, e)))
     }
 
     fn from_str(v: &[u8]) -> Result<Self> {

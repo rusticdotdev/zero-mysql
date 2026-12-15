@@ -30,7 +30,7 @@ fn connection() -> zero_mysql::error::Result<Conn> {
     let connection_url = std::env::var("MYSQL_DATABASE_URL")
         .or_else(|_| std::env::var("DATABASE_URL"))
         .map_err(|_unhelpful_err| {
-            zero_mysql::error::Error::BadUsageError(
+            zero_mysql::error::Error::InvalidUsage(
                 "DATABASE_URL must be set in order to run benchmarks".into(),
             )
         })?;
@@ -86,14 +86,14 @@ impl BinaryResultSetHandler for UsersHandler {
             id: if let Value::SignedInt(id) = values[0] {
                 id as i32
             } else {
-                return Err(zero_mysql::error::Error::LibraryBug(
+                return Err(zero_mysql::error::Error::ProtocolBug(
                     zero_mysql::error::eyre!("Expected SignedInt for id"),
                 ));
             },
             name: if let Value::Byte(name) = &values[1] {
                 String::from_utf8_lossy(name).to_string()
             } else {
-                return Err(zero_mysql::error::Error::LibraryBug(
+                return Err(zero_mysql::error::Error::ProtocolBug(
                     zero_mysql::error::eyre!("Expected Byte for name"),
                 ));
             },
@@ -101,7 +101,7 @@ impl BinaryResultSetHandler for UsersHandler {
                 Value::Null => None,
                 Value::Byte(s) => Some(String::from_utf8_lossy(s).to_string()),
                 _ => {
-                    return Err(zero_mysql::error::Error::LibraryBug(
+                    return Err(zero_mysql::error::Error::ProtocolBug(
                         zero_mysql::error::eyre!("Expected Byte or Null for hair_color"),
                     ));
                 }
@@ -159,14 +159,14 @@ impl BinaryResultSetHandler for UserPostHandler {
             id: if let Value::SignedInt(id) = values[0] {
                 id as i32
             } else {
-                return Err(zero_mysql::error::Error::LibraryBug(
+                return Err(zero_mysql::error::Error::ProtocolBug(
                     zero_mysql::error::eyre!("Expected SignedInt for id"),
                 ));
             },
             name: if let Value::Byte(name) = &values[1] {
                 String::from_utf8_lossy(name).to_string()
             } else {
-                return Err(zero_mysql::error::Error::LibraryBug(
+                return Err(zero_mysql::error::Error::ProtocolBug(
                     zero_mysql::error::eyre!("Expected Byte for name"),
                 ));
             },
@@ -174,7 +174,7 @@ impl BinaryResultSetHandler for UserPostHandler {
                 Value::Null => None,
                 Value::Byte(s) => Some(String::from_utf8_lossy(s).to_string()),
                 _ => {
-                    return Err(zero_mysql::error::Error::LibraryBug(
+                    return Err(zero_mysql::error::Error::ProtocolBug(
                         zero_mysql::error::eyre!("Expected Byte or Null for hair_color"),
                     ));
                 }
@@ -187,14 +187,14 @@ impl BinaryResultSetHandler for UserPostHandler {
                 user_id: if let Value::SignedInt(uid) = values[4] {
                     uid as i32
                 } else {
-                    return Err(zero_mysql::error::Error::LibraryBug(
+                    return Err(zero_mysql::error::Error::ProtocolBug(
                         zero_mysql::error::eyre!("Expected SignedInt for user_id"),
                     ));
                 },
                 title: if let Value::Byte(title) = &values[5] {
                     String::from_utf8_lossy(title).to_string()
                 } else {
-                    return Err(zero_mysql::error::Error::LibraryBug(
+                    return Err(zero_mysql::error::Error::ProtocolBug(
                         zero_mysql::error::eyre!("Expected Byte for title"),
                     ));
                 },
@@ -202,7 +202,7 @@ impl BinaryResultSetHandler for UserPostHandler {
                     Value::Null => None,
                     Value::Byte(s) => Some(String::from_utf8_lossy(s).to_string()),
                     _ => {
-                        return Err(zero_mysql::error::Error::LibraryBug(
+                        return Err(zero_mysql::error::Error::ProtocolBug(
                             zero_mysql::error::eyre!("Expected Byte or Null for body"),
                         ));
                     }

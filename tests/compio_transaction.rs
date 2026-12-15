@@ -115,7 +115,7 @@ async fn transaction_implicit_rollback_on_err() -> Result<(), Error> {
             conn1
                 .query_drop(&format!("INSERT INTO {} (value) VALUES (42)", table.name))
                 .await?;
-            Err(Error::BadUsageError("intentional error".into()))
+            Err(Error::InvalidUsage("intentional error".into()))
         })
         .await;
 
@@ -181,7 +181,7 @@ async fn transaction_implicit_rollback_partial_work() -> Result<(), Error> {
             conn1
                 .query_drop(&format!("INSERT INTO {} (value) VALUES (2)", table.name))
                 .await?;
-            Err(Error::BadUsageError("intentional error".into()))
+            Err(Error::InvalidUsage("intentional error".into()))
         })
         .await;
 
@@ -227,7 +227,7 @@ async fn transaction_connection_usable_after_implicit_rollback() -> Result<(), E
             conn1
                 .query_drop(&format!("INSERT INTO {} (value) VALUES (1)", table.name))
                 .await?;
-            Err(Error::BadUsageError("intentional error".into()))
+            Err(Error::InvalidUsage("intentional error".into()))
         })
         .await;
 
@@ -263,7 +263,7 @@ async fn transaction_not_in_transaction_after_implicit_rollback() -> Result<(), 
     let mut conn = get_conn().await?;
 
     let _: Result<(), Error> = conn
-        .transaction(async |_conn1, _tx| Err(Error::BadUsageError("intentional error".into())))
+        .transaction(async |_conn1, _tx| Err(Error::InvalidUsage("intentional error".into())))
         .await;
 
     check!(!conn.in_transaction());

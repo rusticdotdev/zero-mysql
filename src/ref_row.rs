@@ -157,7 +157,7 @@ where
     T: FromBytes + KnownLayout + Immutable,
 {
     if cols.len() != wire_sizes.len() {
-        return Err(Error::BadUsageError(format!(
+        return Err(Error::Decode(format!(
             "RefFromRow expects {} columns, got {}",
             wire_sizes.len(),
             cols.len()
@@ -167,13 +167,11 @@ where
     let null_bitmap = row.null_bitmap();
     for (index, (col, &wire_size)) in cols.iter().zip(wire_sizes).enumerate() {
         if null_bitmap.is_null(index) {
-            return Err(Error::BadUsageError(format!(
-                "RefFromRow: column {index} is NULL"
-            )));
+            return Err(Error::Decode(format!("RefFromRow: column {index} is NULL")));
         }
         let column_type = col.tail.column_type()?;
         if integer_wire_size(column_type) != Some(wire_size) {
-            return Err(Error::BadUsageError(format!(
+            return Err(Error::Decode(format!(
                 "RefFromRow: column {index} has type {column_type:?}, expected a {wire_size}-byte integer"
             )));
         }
@@ -182,13 +180,13 @@ where
     let data = row.values();
     let expected: usize = wire_sizes.iter().sum();
     if data.len() != expected {
-        return Err(Error::BadUsageError(format!(
+        return Err(Error::Decode(format!(
             "RefFromRow: row has {} bytes, expected {expected}",
             data.len()
         )));
     }
 
-    T::ref_from_bytes(data).map_err(|e| Error::LibraryBug(eyre!("RefFromRow cast: {e}")))
+    T::ref_from_bytes(data).map_err(|e| Error::ProtocolBug(eyre!("RefFromRow cast: {e}")))
 }
 
 /// Binary protocol size of an integer column type.

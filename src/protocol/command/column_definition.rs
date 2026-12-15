@@ -14,7 +14,7 @@ impl<'a> ColumnDefinitionBytes<'a> {
     /// The tail is always the last 12 bytes of the column definition packet
     pub fn tail(&self) -> Result<&'a ColumnDefinitionTail> {
         if self.0.len() < 12 {
-            return Err(Error::LibraryBug(eyre!(
+            return Err(Error::ProtocolBug(eyre!(
                 "column definition too short: {} < 12",
                 self.0.len()
             )));
@@ -88,13 +88,13 @@ impl ColumnDefinitionTail {
 
     pub fn column_type(&self) -> Result<ColumnType> {
         ColumnType::from_u8(self.column_type).ok_or_else(|| {
-            Error::LibraryBug(eyre!("unknown column type: 0x{:02X}", self.column_type))
+            Error::ProtocolBug(eyre!("unknown column type: 0x{:02X}", self.column_type))
         })
     }
 
     pub fn flags(&self) -> Result<ColumnFlags> {
         ColumnFlags::from_bits(self.flags.get()).ok_or_else(|| {
-            Error::LibraryBug(eyre!("invalid column flags: 0x{:04X}", self.flags.get()))
+            Error::ProtocolBug(eyre!("invalid column flags: 0x{:04X}", self.flags.get()))
         })
     }
 }
@@ -111,11 +111,11 @@ impl ColumnDefinitions {
             let mut definitions = Vec::with_capacity(num_columns);
             for _ in 0..num_columns {
                 let (len_bytes, rest) = buf.split_first_chunk::<4>().ok_or_else(|| {
-                    Error::LibraryBug(eyre!("column definition: truncated length prefix"))
+                    Error::ProtocolBug(eyre!("column definition: truncated length prefix"))
                 })?;
                 let len = u32::from_ne_bytes(*len_bytes) as usize;
                 let (payload, rest) = rest.split_at_checked(len).ok_or_else(|| {
-                    Error::LibraryBug(eyre!("column definition: truncated payload"))
+                    Error::ProtocolBug(eyre!("column definition: truncated payload"))
                 })?;
                 definitions.push(ColumnDefinition::try_from(ColumnDefinitionBytes(payload))?);
                 buf = rest;

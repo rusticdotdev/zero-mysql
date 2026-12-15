@@ -49,7 +49,7 @@ impl Conn {
             Stream::unix(stream)
         } else {
             if opts.host.is_empty() {
-                return Err(Error::BadUsageError(
+                return Err(Error::InvalidOpts(
                     "Missing host in connection options".to_string(),
                 ));
             }
@@ -62,12 +62,12 @@ impl Conn {
         #[cfg(not(unix))]
         let stream = {
             if opts.socket.is_some() {
-                return Err(Error::BadUsageError(
+                return Err(Error::InvalidOpts(
                     "Unix sockets are not supported on this platform".to_string(),
                 ));
             }
             if opts.host.is_empty() {
-                return Err(Error::BadUsageError(
+                return Err(Error::InvalidOpts(
                     "Missing host in connection options".to_string(),
                 ));
             }
@@ -108,7 +108,7 @@ impl Conn {
                 }
                 #[cfg(not(feature = "compio-tls"))]
                 HandshakeAction::UpgradeTls { .. } => {
-                    return Err(Error::BadUsageError(
+                    return Err(Error::InvalidOpts(
                         "TLS requested but compio-tls feature is not enabled".to_string(),
                     ));
                 }
@@ -261,7 +261,7 @@ impl Conn {
         if !conn.buffer_set.read_buffer.is_empty() && conn.buffer_set.read_buffer[0] == 0xFF {
             let error = Error::from(ErrPayloadBytes(&conn.buffer_set.read_buffer));
             // A server ERR packet ends the response, so the connection stays usable.
-            if matches!(error, Error::ServerError(_)) {
+            if matches!(error, Error::Server(_)) {
                 std::mem::DropGuard::dismiss(guard);
             }
             return Err(error);
@@ -329,7 +329,7 @@ impl Conn {
                 Ok(action) => action,
                 Err(error) => {
                     // A server ERR packet ends the response, so the connection stays usable.
-                    if matches!(error, Error::ServerError(_)) {
+                    if matches!(error, Error::Server(_)) {
                         std::mem::DropGuard::dismiss(guard);
                     }
                     return Err(error);
@@ -579,7 +579,9 @@ impl Conn {
         F: std::ops::AsyncFnOnce(&mut Conn, super::transaction::Transaction) -> Result<R>,
     {
         if self.in_transaction {
-            return Err(Error::NestedTransaction);
+            return Err(Error::InvalidUsage(
+                "nested transactions are not supported".into(),
+            ));
         }
 
         self.in_transaction = true;

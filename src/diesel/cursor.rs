@@ -330,7 +330,7 @@ impl BinaryResultSetHandler for CollectRawHandler {
                 // 1-byte integer
                 ColumnType::MYSQL_TYPE_TINY => {
                     let (chunk, rest) = data.split_first_chunk::<1>().ok_or_else(|| {
-                        crate::error::Error::LibraryBug(eyre!("truncated TINY column"))
+                        crate::error::Error::ProtocolBug(eyre!("truncated TINY column"))
                     })?;
                     values.push(Some(chunk.to_vec()));
                     data = rest;
@@ -339,7 +339,7 @@ impl BinaryResultSetHandler for CollectRawHandler {
                 // 2-byte integer
                 ColumnType::MYSQL_TYPE_SHORT | ColumnType::MYSQL_TYPE_YEAR => {
                     let (chunk, rest) = data.split_first_chunk::<2>().ok_or_else(|| {
-                        crate::error::Error::LibraryBug(eyre!("truncated SHORT column"))
+                        crate::error::Error::ProtocolBug(eyre!("truncated SHORT column"))
                     })?;
                     values.push(Some(chunk.to_vec()));
                     data = rest;
@@ -350,7 +350,7 @@ impl BinaryResultSetHandler for CollectRawHandler {
                 | ColumnType::MYSQL_TYPE_LONG
                 | ColumnType::MYSQL_TYPE_FLOAT => {
                     let (chunk, rest) = data.split_first_chunk::<4>().ok_or_else(|| {
-                        crate::error::Error::LibraryBug(eyre!("truncated LONG column"))
+                        crate::error::Error::ProtocolBug(eyre!("truncated LONG column"))
                     })?;
                     values.push(Some(chunk.to_vec()));
                     data = rest;
@@ -359,7 +359,7 @@ impl BinaryResultSetHandler for CollectRawHandler {
                 // 8-byte integer/double
                 ColumnType::MYSQL_TYPE_LONGLONG | ColumnType::MYSQL_TYPE_DOUBLE => {
                     let (chunk, rest) = data.split_first_chunk::<8>().ok_or_else(|| {
-                        crate::error::Error::LibraryBug(eyre!("truncated LONGLONG column"))
+                        crate::error::Error::ProtocolBug(eyre!("truncated LONGLONG column"))
                     })?;
                     values.push(Some(chunk.to_vec()));
                     data = rest;
@@ -375,11 +375,11 @@ impl BinaryResultSetHandler for CollectRawHandler {
                 | ColumnType::MYSQL_TYPE_TIME
                 | ColumnType::MYSQL_TYPE_TIME2 => {
                     let (&len_byte, payload) = data.split_first().ok_or_else(|| {
-                        crate::error::Error::LibraryBug(eyre!("truncated datetime length"))
+                        crate::error::Error::ProtocolBug(eyre!("truncated datetime length"))
                     })?;
                     let len = len_byte as usize;
                     let (dt_data, rest) = payload.split_at_checked(len).ok_or_else(|| {
-                        crate::error::Error::LibraryBug(eyre!("truncated datetime payload"))
+                        crate::error::Error::ProtocolBug(eyre!("truncated datetime payload"))
                     })?;
                     values.push(Some(wire_datetime_to_bytes(dt_data, col_type)));
                     data = rest;

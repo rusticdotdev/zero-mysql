@@ -4,7 +4,7 @@ macro_rules! check_err {
         match $result {
             Err(e) => e,
             Ok(_) => {
-                return Err(zero_mysql::error::Error::LibraryBug(
+                return Err(zero_mysql::error::Error::ProtocolBug(
                     zero_mysql::error::eyre!(concat!(
                         "expected Err: `",
                         stringify!($result),

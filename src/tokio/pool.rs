@@ -33,7 +33,9 @@ impl Pool {
             match &self.semaphore {
                 Some(sem) => Some(Arc::clone(sem).acquire_owned().await.map_err(
                     |_acquire_err| {
-                        crate::error::Error::LibraryBug(color_eyre::eyre::eyre!("semaphore closed"))
+                        crate::error::Error::ProtocolBug(color_eyre::eyre::eyre!(
+                            "semaphore closed"
+                        ))
                     },
                 )?),
                 None => None,

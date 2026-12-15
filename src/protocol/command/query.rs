@@ -23,7 +23,7 @@ pub fn write_query(out: &mut Vec<u8>, sql: &str) {
 /// - Otherwise: Result set (first byte is column count as length-encoded integer)
 pub fn read_query_response(payload: &[u8]) -> Result<QueryResponse<'_>> {
     if payload.is_empty() {
-        return Err(Error::LibraryBug(eyre!(
+        return Err(Error::ProtocolBug(eyre!(
             "read_query_response: empty payload"
         )));
     }
@@ -31,7 +31,7 @@ pub fn read_query_response(payload: &[u8]) -> Result<QueryResponse<'_>> {
     match payload[0] {
         0xFF => Err(ErrPayloadBytes(payload).into()),
         0x00 => Ok(QueryResponse::Ok(OkPayloadBytes(payload))),
-        0xFB => Err(Error::BadUsageError(
+        0xFB => Err(Error::Unsupported(
             "LOCAL INFILE queries are not yet supported".to_string(),
         )),
         _ => {
@@ -194,7 +194,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                     }
                     _ => {
                         let cols = self.column_defs.as_ref().ok_or_else(|| {
-                            Error::LibraryBug(eyre!("no column definitions while reading rows"))
+                            Error::ProtocolBug(eyre!("no column definitions while reading rows"))
                         })?;
                         let row = TextRowPayload(payload);
                         self.handler.row(cols.definitions(), row)?;
@@ -203,7 +203,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                 }
             }
 
-            QueryState::Finished => Err(Error::LibraryBug(eyre!(
+            QueryState::Finished => Err(Error::ProtocolBug(eyre!(
                 "Query::step called after finished"
             ))),
         }

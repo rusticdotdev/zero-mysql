@@ -108,7 +108,7 @@ impl Connection {
 
 fn into_diesel_error(e: crate::error::Error) -> diesel::result::Error {
     match &e {
-        crate::error::Error::ServerError(server_error) => {
+        crate::error::Error::Server(server_error) => {
             let code = server_error.error_code;
             let kind = match code {
                 // ER_DUP_ENTRY, ER_DUP_ENTRY_WITH_KEY_NAME, ER_DUP_UNKNOWN_IN_INDEX

@@ -9,7 +9,7 @@ use zero_mysql::compio::Conn;
 #[compio::main]
 async fn main() -> zero_mysql::error::Result<()> {
     let url = env::var("DATABASE_URL").map_err(|_unhelpful_err| {
-        zero_mysql::error::Error::BadUsageError("DATABASE_URL must be set".into())
+        zero_mysql::error::Error::InvalidUsage("DATABASE_URL must be set".into())
     })?;
     let mut conn = Conn::new(url.as_str()).await?;
 

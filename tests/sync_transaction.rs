@@ -98,7 +98,7 @@ fn transaction_implicit_rollback_on_err() -> Result<(), Error> {
     // Return Err without explicit rollback - should auto-rollback
     let result: Result<(), Error> = conn.transaction(|conn, _tx| {
         conn.query_drop(&format!("INSERT INTO {} (value) VALUES (42)", table.name))?;
-        Err(Error::BadUsageError("intentional error".into()))
+        Err(Error::InvalidUsage("intentional error".into()))
     });
 
     check!(result.is_err());
@@ -155,7 +155,7 @@ fn transaction_implicit_rollback_partial_work() -> Result<(), Error> {
         conn.query_drop(&format!("INSERT INTO {} (value) VALUES (1)", table.name))?;
         conn.query_drop(&format!("INSERT INTO {} (value) VALUES (2)", table.name))?;
         // Then fail
-        Err(Error::BadUsageError("intentional error".into()))
+        Err(Error::InvalidUsage("intentional error".into()))
     });
 
     check!(result.is_err());
@@ -195,7 +195,7 @@ fn transaction_connection_usable_after_implicit_rollback() -> Result<(), Error> 
     // First transaction with implicit rollback
     let _: Result<(), Error> = conn.transaction(|conn, _tx| {
         conn.query_drop(&format!("INSERT INTO {} (value) VALUES (1)", table.name))?;
-        Err(Error::BadUsageError("intentional error".into()))
+        Err(Error::InvalidUsage("intentional error".into()))
     });
 
     // Connection should be usable for another transaction
@@ -227,7 +227,7 @@ fn transaction_not_in_transaction_after_implicit_rollback() -> Result<(), Error>
     let mut conn = get_conn()?;
 
     let _: Result<(), Error> =
-        conn.transaction(|_conn, _tx| Err(Error::BadUsageError("intentional error".into())));
+        conn.transaction(|_conn, _tx| Err(Error::InvalidUsage("intentional error".into())));
 
     check!(!conn.in_transaction());
     Ok(())

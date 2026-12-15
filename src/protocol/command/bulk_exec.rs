@@ -59,7 +59,7 @@ pub fn read_bulk_execute_response(
     cache_metadata: bool,
 ) -> Result<BulkExecuteResponse<'_>> {
     if payload.is_empty() {
-        return Err(Error::LibraryBug(eyre!(
+        return Err(Error::ProtocolBug(eyre!(
             "read_bulk_execute_response: empty payload"
         )));
     }
@@ -73,7 +73,7 @@ pub fn read_bulk_execute_response(
             // If MARIADB_CLIENT_CACHE_METADATA is set, read the metadata_follows flag
             let has_column_metadata = if cache_metadata {
                 if rest.is_empty() {
-                    return Err(Error::LibraryBug(eyre!(
+                    return Err(Error::ProtocolBug(eyre!(
                         "read_bulk_execute_response: missing metadata_follows flag"
                     )));
                 }
@@ -170,7 +170,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                                 Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
                             } else {
                                 // No cache available but server didn't send metadata - error
-                                Err(Error::LibraryBug(eyre!(
+                                Err(Error::ProtocolBug(eyre!(
                                     "no cached column definitions available"
                                 )))
                             }
@@ -204,7 +204,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                     0x00 => {
                         let row = read_binary_row(payload, *num_columns)?;
                         let cols = self.stmt.column_definitions().ok_or_else(|| {
-                            Error::LibraryBug(eyre!("no column definitions while reading rows"))
+                            Error::ProtocolBug(eyre!("no column definitions while reading rows"))
                         })?;
                         self.handler.row(cols, row)?;
                         Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
@@ -215,14 +215,14 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                         self.state = BulkExecState::Finished;
                         Ok(Action::Finished)
                     }
-                    header => Err(Error::LibraryBug(eyre!(
+                    header => Err(Error::ProtocolBug(eyre!(
                         "unexpected row packet header: 0x{:02X}",
                         header
                     ))),
                 }
             }
 
-            BulkExecState::Finished => Err(Error::LibraryBug(eyre!(
+            BulkExecState::Finished => Err(Error::ProtocolBug(eyre!(
                 "BulkExec::step called after finished"
             ))),
         }

@@ -43,7 +43,7 @@ impl BinaryResultSetHandler for DatetimeTypeCollector {
 
     fn row(&mut self, cols: &[ColumnDefinition<'_>], row: BinaryRowPayload<'_>) -> Result<()> {
         let [col0, col1, ..] = cols else {
-            return Err(zero_mysql::error::Error::LibraryBug(
+            return Err(zero_mysql::error::Error::ProtocolBug(
                 zero_mysql::error::eyre!("expected at least 2 columns, got {}", cols.len()),
             ));
         };

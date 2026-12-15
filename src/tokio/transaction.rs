@@ -16,15 +16,15 @@ impl Transaction {
 
     /// Commit the transaction
     ///
-    /// Returns `Error::ConnectionMismatch` if the connection is not the same
+    /// Returns `Error::InvalidUsage` if the connection is not the same
     /// as the one that started the transaction.
     pub async fn commit(self, conn: &mut Conn) -> Result<()> {
         let actual = conn.connection_id();
         if self.connection_id != actual {
-            return Err(Error::ConnectionMismatch {
-                expected: self.connection_id,
-                actual,
-            });
+            return Err(Error::InvalidUsage(format!(
+                "connection mismatch: expected {}, got {}",
+                self.connection_id, actual
+            )));
         }
         conn.set_in_transaction(false);
         conn.query_drop("COMMIT").await
@@ -32,15 +32,15 @@ impl Transaction {
 
     /// Rollback the transaction
     ///
-    /// Returns `Error::ConnectionMismatch` if the connection is not the same
+    /// Returns `Error::InvalidUsage` if the connection is not the same
     /// as the one that started the transaction.
     pub async fn rollback(self, conn: &mut Conn) -> Result<()> {
         let actual = conn.connection_id();
         if self.connection_id != actual {
-            return Err(Error::ConnectionMismatch {
-                expected: self.connection_id,
-                actual,
-            });
+            return Err(Error::InvalidUsage(format!(
+                "connection mismatch: expected {}, got {}",
+                self.connection_id, actual
+            )));
         }
         conn.set_in_transaction(false);
         conn.query_drop("ROLLBACK").await

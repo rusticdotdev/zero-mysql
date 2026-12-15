@@ -62,7 +62,7 @@ pub fn read_initial_handshake(payload: &[u8]) -> Result<InitialHandshake> {
         ((fixed.capability_flags_upper.get() as u32) << 16)
             | (fixed.capability_flags_lower.get() as u32),
     )
-    .ok_or_else(|| Error::LibraryBug(eyre!("invalid capability flags from server")))?;
+    .ok_or_else(|| Error::ProtocolBug(eyre!("invalid capability flags from server")))?;
     // Drop extension bits added by newer MariaDB servers so they are never echoed back.
     let mariadb_capabilities =
         MariadbCapabilityFlags::from_bits_truncate(fixed.mariadb_capabilities.get());
@@ -82,7 +82,7 @@ pub fn read_initial_handshake(payload: &[u8]) -> Result<InitialHandshake> {
         auth_plugin_name_start..auth_plugin_name_start + auth_plugin_name_bytes.len();
 
     if !rest.is_empty() {
-        return Err(Error::LibraryBug(eyre!(
+        return Err(Error::ProtocolBug(eyre!(
             "unexpected trailing data in handshake packet: {} bytes",
             rest.len()
         )));
@@ -112,7 +112,7 @@ pub struct AuthSwitchRequest<'buf> {
 pub fn read_auth_switch_request(payload: &[u8]) -> Result<AuthSwitchRequest<'_>> {
     let (header, mut data) = read_int_1(payload)?;
     if header != 0xFE {
-        return Err(Error::LibraryBug(eyre!(
+        return Err(Error::ProtocolBug(eyre!(
             "expected auth switch header 0xFE, got 0x{:02X}",
             header
         )));
@@ -127,7 +127,7 @@ pub fn read_auth_switch_request(payload: &[u8]) -> Result<AuthSwitchRequest<'_>>
             plugin_data: &data[..data.len() - 1],
         })
     } else {
-        Err(Error::LibraryBug(eyre!(
+        Err(Error::ProtocolBug(eyre!(
             "auth switch request plugin data not null-terminated"
         )))
     }
@@ -239,7 +239,7 @@ pub fn read_caching_sha2_password_fast_auth_result(
     payload: &[u8],
 ) -> Result<CachingSha2PasswordFastAuthResult> {
     if payload.is_empty() {
-        return Err(Error::LibraryBug(eyre!(
+        return Err(Error::ProtocolBug(eyre!(
             "empty payload for caching_sha2_password fast auth result"
         )));
     }
@@ -247,7 +247,7 @@ pub fn read_caching_sha2_password_fast_auth_result(
     match payload[0] {
         0x03 => Ok(CachingSha2PasswordFastAuthResult::Success),
         0x04 => Ok(CachingSha2PasswordFastAuthResult::FullAuthRequired),
-        _ => Err(Error::LibraryBug(eyre!(
+        _ => Err(Error::ProtocolBug(eyre!(
             "unexpected caching_sha2_password fast auth result: 0x{:02X}",
             payload[0]
         ))),
@@ -262,16 +262,16 @@ fn rsa_encrypt_password(password: &str, scramble: &[u8], pem_str: &str) -> Resul
     use aws_lc_rs::rsa::{OAEP_SHA1_MGF1SHA1, OaepPublicEncryptingKey, PublicEncryptingKey};
 
     let pem_data = pem::parse(pem_str)
-        .map_err(|e| Error::LibraryBug(eyre!("failed to parse RSA public key PEM: {}", e)))?;
+        .map_err(|e| Error::ProtocolBug(eyre!("failed to parse RSA public key PEM: {}", e)))?;
 
     let public_key = PublicEncryptingKey::from_der(pem_data.contents())
-        .map_err(|e| Error::LibraryBug(eyre!("failed to parse RSA public key DER: {}", e)))?;
+        .map_err(|e| Error::ProtocolBug(eyre!("failed to parse RSA public key DER: {}", e)))?;
 
     let oaep_key = OaepPublicEncryptingKey::new(public_key)
-        .map_err(|e| Error::LibraryBug(eyre!("failed to create OAEP key: {}", e)))?;
+        .map_err(|e| Error::ProtocolBug(eyre!("failed to create OAEP key: {}", e)))?;
 
     if scramble.is_empty() {
-        return Err(Error::LibraryBug(eyre!(
+        return Err(Error::ProtocolBug(eyre!(
             "empty scramble in rsa_encrypt_password"
         )));
     }
@@ -288,7 +288,7 @@ fn rsa_encrypt_password(password: &str, scramble: &[u8], pem_str: &str) -> Resul
     let mut ciphertext = vec![0u8; oaep_key.ciphertext_size()];
     let encrypted = oaep_key
         .encrypt(&OAEP_SHA1_MGF1SHA1, &buf, &mut ciphertext, None)
-        .map_err(|e| Error::LibraryBug(eyre!("RSA encryption failed: {}", e)))?;
+        .map_err(|e| Error::ClientSideAuth(format!("RSA encryption failed: {}", e)))?;
 
     Ok(encrypted.to_vec())
 }
@@ -411,7 +411,7 @@ impl<'a> Handshake<'a> {
                     TlsMode::Disable => false,
                     TlsMode::Prefer => self.tls_supported,
                     TlsMode::Require if !self.tls_supported => {
-                        return Err(Error::BadUsageError(
+                        return Err(Error::InvalidOpts(
                             "TLS requested but TLS feature not enabled".to_string(),
                         ));
                     }
@@ -425,14 +425,14 @@ impl<'a> Handshake<'a> {
                 if self.opts.tls_mode == TlsMode::Require
                     && !negotiated_caps.contains(CapabilityFlags::CLIENT_SSL)
                 {
-                    return Err(Error::Unsupported(
+                    return Err(Error::IncompatibleServer(
                         "TLS requested but not supported by server".to_string(),
                     ));
                 }
                 if self.opts.db.is_some()
                     && !negotiated_caps.contains(CapabilityFlags::CLIENT_CONNECT_WITH_DB)
                 {
-                    return Err(Error::Unsupported(
+                    return Err(Error::IncompatibleServer(
                         "database name requested but server does not support CLIENT_CONNECT_WITH_DB"
                             .to_string(),
                     ));
@@ -442,7 +442,7 @@ impl<'a> Handshake<'a> {
                         .mariadb_capabilities
                         .contains(MARIADB_CAPABILITIES_ENABLED)
                     {
-                        return Err(Error::Unsupported(format!(
+                        return Err(Error::IncompatibleServer(format!(
                             "MariaDB server does not support the required capabilities. Server: {:?} Required: {:?}",
                             handshake.mariadb_capabilities, MARIADB_CAPABILITIES_ENABLED
                         )));
@@ -491,14 +491,14 @@ impl<'a> Handshake<'a> {
             HandshakeState::WaitingAuthResult => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
-                    return Err(Error::LibraryBug(eyre!(
+                    return Err(Error::ProtocolBug(eyre!(
                         "empty payload while waiting for auth result"
                     )));
                 }
 
                 // Get initial plugin name from stored handshake
                 let initial_handshake = self.initial_handshake.as_ref().ok_or_else(|| {
-                    Error::LibraryBug(eyre!("initial_handshake not set in WaitingAuthResult"))
+                    Error::ProtocolBug(eyre!("initial_handshake not set in WaitingAuthResult"))
                 })?;
                 let initial_plugin =
                     &buffer_set.initial_handshake[initial_handshake.auth_plugin_name.clone()];
@@ -518,7 +518,7 @@ impl<'a> Handshake<'a> {
                         if initial_plugin == b"caching_sha2_password" {
                             self.handle_auth_more_data(buffer_set)
                         } else {
-                            Err(Error::LibraryBug(eyre!(
+                            Err(Error::ProtocolBug(eyre!(
                                 "unexpected AuthMoreData (0x01) for plugin {:?}",
                                 String::from_utf8_lossy(initial_plugin)
                             )))
@@ -563,7 +563,7 @@ impl<'a> Handshake<'a> {
 
                         Ok(HandshakeAction::WritePacket { sequence_id: seq })
                     }
-                    header => Err(Error::LibraryBug(eyre!(
+                    header => Err(Error::ProtocolBug(eyre!(
                         "unexpected packet header 0x{:02X} while waiting for auth result",
                         header
                     ))),
@@ -573,7 +573,7 @@ impl<'a> Handshake<'a> {
             HandshakeState::WaitingFinalAuthResult { caching_sha2 } => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
-                    return Err(Error::LibraryBug(eyre!(
+                    return Err(Error::ProtocolBug(eyre!(
                         "empty payload while waiting for final auth result"
                     )));
                 }
@@ -589,7 +589,7 @@ impl<'a> Handshake<'a> {
                         Err(ErrPayloadBytes(payload).into())
                     }
                     0x01 if *caching_sha2 => self.handle_auth_more_data(buffer_set),
-                    header => Err(Error::LibraryBug(eyre!(
+                    header => Err(Error::ProtocolBug(eyre!(
                         "unexpected packet header 0x{:02X} while waiting for final auth result",
                         header
                     ))),
@@ -599,7 +599,7 @@ impl<'a> Handshake<'a> {
             HandshakeState::WaitingCachingSha2FastAuthOk => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
-                    return Err(Error::LibraryBug(eyre!(
+                    return Err(Error::ProtocolBug(eyre!(
                         "empty payload while waiting for caching_sha2 OK"
                     )));
                 }
@@ -610,7 +610,7 @@ impl<'a> Handshake<'a> {
                         Ok(HandshakeAction::Finished)
                     }
                     0xFF => Err(ErrPayloadBytes(payload).into()),
-                    header => Err(Error::LibraryBug(eyre!(
+                    header => Err(Error::ProtocolBug(eyre!(
                         "unexpected packet header 0x{:02X} while waiting for caching_sha2 OK",
                         header
                     ))),
@@ -620,7 +620,7 @@ impl<'a> Handshake<'a> {
             HandshakeState::WaitingRsaPublicKey => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
-                    return Err(Error::LibraryBug(eyre!(
+                    return Err(Error::ProtocolBug(eyre!(
                         "empty payload while waiting for RSA public key"
                     )));
                 }
@@ -629,7 +629,7 @@ impl<'a> Handshake<'a> {
                     0xFF => return Err(ErrPayloadBytes(payload).into()),
                     0x01 if payload.len() >= 2 => {}
                     header => {
-                        return Err(Error::LibraryBug(eyre!(
+                        return Err(Error::ProtocolBug(eyre!(
                             "expected AuthMoreData (0x01) with RSA public key, got 0x{:02X}",
                             header
                         )));
@@ -637,13 +637,13 @@ impl<'a> Handshake<'a> {
                 }
 
                 let pem = std::str::from_utf8(&payload[1..]).map_err(|e| {
-                    Error::LibraryBug(eyre!("RSA public key is not valid UTF-8: {}", e))
+                    Error::ProtocolBug(eyre!("RSA public key is not valid UTF-8: {}", e))
                 })?;
 
                 let handshake = self
                     .initial_handshake
                     .as_ref()
-                    .ok_or_else(|| Error::LibraryBug(eyre!("initial_handshake not set")))?;
+                    .ok_or_else(|| Error::ProtocolBug(eyre!("initial_handshake not set")))?;
 
                 let encrypted =
                     rsa_encrypt_password(&self.opts.password, &handshake.auth_plugin_data, pem)?;
@@ -660,7 +660,7 @@ impl<'a> Handshake<'a> {
                 Ok(HandshakeAction::WritePacket { sequence_id: seq })
             }
 
-            HandshakeState::Connected => Err(Error::LibraryBug(eyre!(
+            HandshakeState::Connected => Err(Error::ProtocolBug(eyre!(
                 "step() called after handshake completed"
             ))),
         }
@@ -671,19 +671,19 @@ impl<'a> Handshake<'a> {
     /// Returns an error if called before handshake is complete (before Finished action)
     pub fn finish(self) -> Result<(InitialHandshake, CapabilityFlags, MariadbCapabilityFlags)> {
         if !matches!(self.state, HandshakeState::Connected) {
-            return Err(Error::LibraryBug(eyre!(
+            return Err(Error::ProtocolBug(eyre!(
                 "finish() called before handshake completed"
             )));
         }
 
         let initial_handshake = self.initial_handshake.ok_or_else(|| {
-            Error::LibraryBug(eyre!("initial_handshake not set in Connected state"))
+            Error::ProtocolBug(eyre!("initial_handshake not set in Connected state"))
         })?;
         let capability_flags = self.capability_flags.ok_or_else(|| {
-            Error::LibraryBug(eyre!("capability_flags not set in Connected state"))
+            Error::ProtocolBug(eyre!("capability_flags not set in Connected state"))
         })?;
         let mariadb_capabilities = self.mariadb_capabilities.ok_or_else(|| {
-            Error::LibraryBug(eyre!("mariadb_capabilities not set in Connected state"))
+            Error::ProtocolBug(eyre!("mariadb_capabilities not set in Connected state"))
         })?;
 
         Ok((initial_handshake, capability_flags, mariadb_capabilities))
@@ -694,17 +694,17 @@ impl<'a> Handshake<'a> {
         buffer_set.new_write_buffer();
 
         let handshake = self.initial_handshake.as_ref().ok_or_else(|| {
-            Error::LibraryBug(eyre!(
+            Error::ProtocolBug(eyre!(
                 "initial_handshake not set in write_handshake_response"
             ))
         })?;
         let capability_flags = self.capability_flags.ok_or_else(|| {
-            Error::LibraryBug(eyre!(
+            Error::ProtocolBug(eyre!(
                 "capability_flags not set in write_handshake_response"
             ))
         })?;
         let mariadb_capabilities = self.mariadb_capabilities.ok_or_else(|| {
-            Error::LibraryBug(eyre!(
+            Error::ProtocolBug(eyre!(
                 "mariadb_capabilities not set in write_handshake_response"
             ))
         })?;
@@ -772,7 +772,7 @@ impl<'a> Handshake<'a> {
     ) -> Result<HandshakeAction<'buf>> {
         let payload = &buffer_set.read_buffer[..];
         if payload.len() < 2 {
-            return Err(Error::LibraryBug(eyre!(
+            return Err(Error::ProtocolBug(eyre!(
                 "AuthMoreData packet too short: {} bytes",
                 payload.len()
             )));
@@ -789,7 +789,7 @@ impl<'a> Handshake<'a> {
             CachingSha2PasswordFastAuthResult::FullAuthRequired => {
                 let capability_flags = self
                     .capability_flags
-                    .ok_or_else(|| Error::LibraryBug(eyre!("capability_flags not set")))?;
+                    .ok_or_else(|| Error::ProtocolBug(eyre!("capability_flags not set")))?;
 
                 if capability_flags.contains(CapabilityFlags::CLIENT_SSL) {
                     // TLS is active — send cleartext password (null-terminated)

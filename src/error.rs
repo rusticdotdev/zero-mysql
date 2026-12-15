@@ -8,36 +8,34 @@ pub type Result<T> = core::result::Result<T, Error>;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    // ─── Server Error ────────────────────────────────────────────────────
-    #[error("Server Error: {0}")]
-    ServerError(#[from] ErrPayload),
-    // ─── Incorrect Usage ─────────────────────────────────────────────────
-    #[error(
-        "Connection mismatch: transaction started on connection {expected}, but commit/rollback called on connection {actual}"
-    )]
-    ConnectionMismatch { expected: u64, actual: u64 },
-    #[error("Bad usage error: {0}")]
-    BadUsageError(String),
-    // ─── Temporary Error ─────────────────────────────────────────────────
-    #[error("IO error: {0}")]
-    IoError(#[from] std::io::Error),
-    // ─── Library Error ───────────────────────────────────────────────────
-    #[error("A bug in zero-mysql: {0}")]
-    LibraryBug(#[from] color_eyre::Report),
+    #[error("Invalid usage: {0}")]
+    InvalidUsage(String),
+    #[error("Invalid options: {0}")]
+    InvalidOpts(String),
+    #[error("Encode error: {0}")]
+    Encode(String),
+    #[error("Decode error: {0}")]
+    Decode(String),
+    #[error("Server error: {0}")]
+    Server(#[from] ErrPayload),
+    #[error("Network error: {0}")]
+    Network(#[from] std::io::Error),
+    #[error("Authentication failed on the client side: {0}")]
+    ClientSideAuth(String),
+    #[error("Incompatible server: {0}")]
+    IncompatibleServer(String),
     #[error("Unsupported: {0}")]
     Unsupported(String),
-    #[error("Cannot nest transactions - a transaction is already active")]
-    NestedTransaction,
-    #[error("Missing column: {0}")]
-    MissingColumn(&'static str),
-    #[error("Unknown column: {0}")]
-    UnknownColumn(String),
+    #[error("Protocol bug: {0}")]
+    ProtocolBug(#[from] color_eyre::Report),
+    #[error("Connection is broken")]
+    ConnectionBroken,
 }
 
 impl<'buf> From<ErrPayloadBytes<'buf>> for Error {
     fn from(value: ErrPayloadBytes) -> Self {
         match ErrPayload::try_from(value) {
-            Ok(err_payload) => Error::ServerError(err_payload),
+            Ok(err_payload) => Error::Server(err_payload),
             Err(err) => err,
         }
     }
@@ -51,7 +49,7 @@ impl From<core::convert::Infallible> for Error {
 
 impl Error {
     pub fn from_debug(err: impl std::fmt::Debug) -> Self {
-        Self::LibraryBug(color_eyre::eyre::eyre!(format!("{:#?}", err)))
+        Self::ProtocolBug(color_eyre::eyre::eyre!(format!("{:#?}", err)))
     }
 
     /// Returns true if the error indicates the connection is broken and cannot be reused.
@@ -59,7 +57,7 @@ impl Error {
     /// This is conservative - returns true (broken) when in doubt.
     pub fn is_conn_broken(&self) -> bool {
         match self {
-            Error::ServerError(err_payload) => {
+            Error::Server(err_payload) => {
                 match err_payload.sql_state.as_str() {
                     // Integrity errors - connection still usable
                     "23000" => false,
@@ -73,16 +71,20 @@ impl Error {
                     _ => true,
                 }
             }
-            // User errors - connection still usable
-            Error::BadUsageError(_) | Error::MissingColumn(_) | Error::UnknownColumn(_) => false,
-            // All other errors - assume broken
-            _ => true,
+            Error::InvalidUsage(_) | Error::Encode(_) | Error::Decode(_) => false,
+            Error::InvalidOpts(_)
+            | Error::Network(_)
+            | Error::ClientSideAuth(_)
+            | Error::IncompatibleServer(_)
+            | Error::Unsupported(_)
+            | Error::ProtocolBug(_)
+            | Error::ConnectionBroken => true,
         }
     }
 }
 
 impl<Src, Dst: ?Sized> From<zerocopy::CastError<Src, Dst>> for Error {
     fn from(err: zerocopy::CastError<Src, Dst>) -> Self {
-        Self::LibraryBug(color_eyre::eyre::eyre!("{:#?}", err))
+        Self::ProtocolBug(color_eyre::eyre::eyre!("{:#?}", err))
     }
 }

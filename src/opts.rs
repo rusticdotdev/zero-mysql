@@ -179,7 +179,7 @@ fn parse_bool(key: &str, value: &str) -> Result<bool, Error> {
     match value {
         "1" | "true" | "True" => Ok(true),
         "0" | "false" | "False" => Ok(false),
-        _ => Err(Error::BadUsageError(format!(
+        _ => Err(Error::InvalidOpts(format!(
             "Invalid boolean value '{}' for parameter '{}', expected 1, 0, true, false, True, or False",
             value, key
         ))),
@@ -189,7 +189,7 @@ fn parse_bool(key: &str, value: &str) -> Result<bool, Error> {
 /// Parse a usize value from a query parameter.
 fn parse_usize(key: &str, value: &str) -> Result<usize, Error> {
     value.parse().map_err(|_unhelpful_err| {
-        Error::BadUsageError(format!(
+        Error::InvalidOpts(format!(
             "Invalid unsigned integer value '{}' for parameter '{}'",
             value, key
         ))
@@ -201,7 +201,7 @@ fn percent_decode(s: &str) -> Result<String, Error> {
     percent_encoding::percent_decode_str(s)
         .decode_utf8()
         .map(|s| s.into_owned())
-        .map_err(|e| Error::BadUsageError(format!("Invalid UTF-8 in URL: {}", e)))
+        .map_err(|e| Error::InvalidOpts(format!("Invalid UTF-8 in URL: {}", e)))
 }
 
 /// Parse connection options from a MySQL URL.
@@ -252,7 +252,7 @@ impl TryFrom<&Url> for Opts {
 
     fn try_from(url: &Url) -> Result<Self, Self::Error> {
         if url.scheme() != "mysql" {
-            return Err(Error::BadUsageError(format!(
+            return Err(Error::InvalidOpts(format!(
                 "Invalid URL scheme '{}', expected 'mysql'",
                 url.scheme()
             )));
@@ -287,7 +287,7 @@ impl TryFrom<&Url> for Opts {
                         "prefer" => TlsMode::Prefer,
                         "require" => TlsMode::Require,
                         _ => {
-                            return Err(Error::BadUsageError(format!(
+                            return Err(Error::InvalidOpts(format!(
                                 "Invalid tls_mode: expected one of ['disable', 'prefer', 'require'], got {}",
                                 value
                             )));
@@ -304,7 +304,7 @@ impl TryFrom<&Url> for Opts {
                     opts.pool_max_concurrency = Some(parse_usize(&key, &value)?)
                 }
                 _ => {
-                    return Err(Error::BadUsageError(format!(
+                    return Err(Error::InvalidOpts(format!(
                         "Unknown query parameter '{}'",
                         key
                     )));
@@ -321,7 +321,7 @@ impl TryFrom<&str> for Opts {
 
     fn try_from(url: &str) -> Result<Self, Self::Error> {
         let parsed = Url::parse(url)
-            .map_err(|e| Error::BadUsageError(format!("Failed to parse MySQL URL: {}", e)))?;
+            .map_err(|e| Error::InvalidOpts(format!("Failed to parse MySQL URL: {}", e)))?;
         Self::try_from(&parsed)
     }
 }

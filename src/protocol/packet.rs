@@ -29,7 +29,7 @@ impl PacketHeader {
 
     pub fn from_bytes(data: &[u8]) -> Result<&Self> {
         if data.len() < 4 {
-            return Err(Error::LibraryBug(eyre!(
+            return Err(Error::ProtocolBug(eyre!(
                 "packet header too short: {} < 4",
                 data.len()
             )));

@@ -22,7 +22,7 @@ If the closure returns `Ok`, the transaction is automatically committed. If the 
 conn.transaction(|conn, _tx| {
     conn.query_drop("INSERT INTO users (name) VALUES ('Alice')")?;
     // Returns error - transaction will be rolled back
-    Err(Error::BadUsageError("oops".to_string()))
+    Err(Error::InvalidUsage("oops".to_string()))
 })?;
 // No data inserted
 ```
@@ -45,7 +45,7 @@ conn.transaction(|conn, tx| {
 
 ## Nested Transactions
 
-Nested transactions are not supported. Calling `transaction` while already in a transaction returns `Error::NestedTransaction`.
+Nested transactions are not supported. Calling `transaction` while already in a transaction returns `Error::InvalidUsage`.
 
 ## Async Transactions
 

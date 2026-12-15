@@ -96,7 +96,7 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
     let fallback_arm = if strict {
         quote! {
             __unknown => {
-                return Err(::zero_mysql::error::Error::UnknownColumn(__unknown.to_string()));
+                return Err(::zero_mysql::error::Error::Decode(format!("unknown column: {}", __unknown)));
             }
         }
     } else {
@@ -117,7 +117,7 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
         .map(|((_name, flag), name_str)| {
             quote! {
                 if !#flag {
-                    return Err(::zero_mysql::error::Error::MissingColumn(#name_str));
+                    return Err(::zero_mysql::error::Error::Decode(format!("missing column: {}", #name_str)));
                 }
             }
         });
