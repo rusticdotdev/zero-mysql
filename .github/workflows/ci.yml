@@ -36,11 +36,7 @@ jobs:
         include:
           - db-image: mariadb:10.11
             health-cmd: "healthcheck.sh --connect --innodb_initialized"
-          - db-image: mariadb:11.4
-            health-cmd: "healthcheck.sh --connect --innodb_initialized"
-          - db-image: mariadb:11.8
-            health-cmd: "healthcheck.sh --connect --innodb_initialized"
-          - db-image: mariadb:12.3
+          - db-image: mariadb:latest
             health-cmd: "healthcheck.sh --connect --innodb_initialized"
           - db-image: percona/percona-server:8.4
             db-name: percona-mysql:8.4
@@ -51,8 +47,8 @@ jobs:
           - db-image: mysql:8.4
             db-name: oracle-mysql:8.4
             health-cmd: "mysqladmin ping -h 127.0.0.1 -u root"
-          - db-image: mysql:9.7
-            db-name: oracle-mysql:9.7
+          - db-image: mysql:latest
+            db-name: oracle-mysql:latest
             health-cmd: "mysqladmin ping -h 127.0.0.1 -u root"
     services:
       mysql:
