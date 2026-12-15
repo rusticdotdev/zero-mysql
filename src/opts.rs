@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use url::Url;
@@ -27,7 +28,7 @@ pub enum TlsMode {
 /// let mut opts2 = Opts::try_from("mysql://root:password@localhost:3306?compress=true&tcp_nodelay=false");
 /// opts2.compress = true;
 /// ```
-#[derive(Debug, Clone)]
+#[derive(derive_more::Debug, Clone)]
 pub struct Opts {
     /// Enable TCP_NODELAY socket option to disable Nagle's algorithm.
     /// Unix socket is not affected.
@@ -74,7 +75,11 @@ pub struct Opts {
     /// Password for authentication.
     ///
     /// Default: `""`
+    #[debug("{}", if password.is_empty() { r#""""# } else { "***" })]
     pub password: String,
+
+    #[debug("{}", if password_fn.is_some() { "Some(..)" } else { "None" })]
+    pub password_fn: Option<Arc<dyn Fn() -> Result<String, Error> + Send + Sync>>,
 
     /// TLS connection mode.
     ///
@@ -148,6 +153,15 @@ pub struct Opts {
     pub buffer_pool: Arc<BufferPool>,
 }
 
+impl Opts {
+    pub(crate) fn get_password(&self) -> Result<Cow<'_, str>, Error> {
+        match &self.password_fn {
+            Some(password_fn) => password_fn().map(Cow::Owned),
+            None => Ok(Cow::Borrowed(&self.password)),
+        }
+    }
+}
+
 impl Default for Opts {
     fn default() -> Self {
         Self {
@@ -160,6 +174,7 @@ impl Default for Opts {
             socket: None,
             user: String::new(),
             password: String::new(),
+            password_fn: None,
             tls_mode: TlsMode::Prefer,
             #[cfg(any(feature = "sync-tls", feature = "tokio-tls", feature = "compio-tls"))]
             tls_config: None,

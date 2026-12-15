@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::test_macros::{check, check_eq, check_err};
 use crate::{Opts, TlsMode};
 
@@ -289,5 +291,38 @@ fn parse_no_password() -> crate::error::Result<()> {
     let opts = Opts::try_from("mysql://root@localhost")?;
     check_eq!(opts.user, "root");
     check!(opts.password.is_empty());
+    Ok(())
+}
+
+#[test]
+fn password_debug_shows_presence_only() -> crate::error::Result<()> {
+    let without_password = format!("{:?}", Opts::default());
+    check!(
+        without_password.contains(r#"password: """#),
+        "{without_password}"
+    );
+
+    let opts = Opts {
+        password: "secret".to_string(),
+        ..Opts::default()
+    };
+    let with_password = format!("{opts:?}");
+    check!(with_password.contains("password: ***"), "{with_password}");
+    check!(!with_password.contains("secret"), "{with_password}");
+    Ok(())
+}
+
+#[test]
+fn password_fn_debug_shows_presence_only() -> crate::error::Result<()> {
+    let without_fn = format!("{:?}", Opts::default());
+    check!(without_fn.contains("password_fn: None"), "{without_fn}");
+
+    let opts = Opts {
+        password_fn: Some(Arc::new(|| Ok("secret".to_string()))),
+        ..Opts::default()
+    };
+    let with_fn = format!("{opts:?}");
+    check!(with_fn.contains("password_fn: Some(..)"), "{with_fn}");
+    check!(!with_fn.contains("secret"), "{with_fn}");
     Ok(())
 }

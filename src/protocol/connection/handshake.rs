@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::nightly::cold_path;
 use zerocopy::byteorder::little_endian::{U16 as U16LE, U32 as U32LE};
 use zerocopy::{FromBytes, Immutable, KnownLayout};
@@ -372,6 +374,7 @@ enum HandshakeState {
 pub struct Handshake<'a> {
     state: HandshakeState,
     opts: &'a Opts,
+    password: Cow<'a, str>,
     initial_handshake: Option<InitialHandshake>,
     next_sequence_id: u8,
     capability_flags: Option<CapabilityFlags>,
@@ -384,16 +387,17 @@ impl<'a> Handshake<'a> {
     /// Create a new handshake state machine
     ///
     /// `tls_supported` tells whether the driver can handle [`HandshakeAction::UpgradeTls`].
-    pub fn new(opts: &'a Opts, tls_supported: bool) -> Self {
-        Self {
+    pub fn new(opts: &'a Opts, tls_supported: bool) -> Result<Self> {
+        Ok(Self {
             state: HandshakeState::Start,
             opts,
+            password: opts.get_password()?,
             initial_handshake: None,
             next_sequence_id: 1,
             capability_flags: None,
             mariadb_capabilities: None,
             tls_supported,
-        }
+        })
     }
 
     /// Drive the state machine forward
@@ -540,19 +544,13 @@ impl<'a> Handshake<'a> {
                         // Compute auth response for new plugin
                         let (auth_response, is_caching_sha2) = match auth_switch.plugin_name {
                             b"mysql_native_password" => (
-                                auth_mysql_native_password(
-                                    &self.opts.password,
-                                    auth_switch.plugin_data,
-                                )
-                                .to_vec(),
+                                auth_mysql_native_password(&self.password, auth_switch.plugin_data)
+                                    .to_vec(),
                                 false,
                             ),
                             b"caching_sha2_password" => (
-                                auth_caching_sha2_password(
-                                    &self.opts.password,
-                                    auth_switch.plugin_data,
-                                )
-                                .to_vec(),
+                                auth_caching_sha2_password(&self.password, auth_switch.plugin_data)
+                                    .to_vec(),
                                 true,
                             ),
                             plugin => {
@@ -655,7 +653,7 @@ impl<'a> Handshake<'a> {
                     .ok_or_else(|| Error::ProtocolBug(eyre!("initial_handshake not set")))?;
 
                 let encrypted =
-                    rsa_encrypt_password(&self.opts.password, &handshake.auth_plugin_data, pem)?;
+                    rsa_encrypt_password(&self.password, &handshake.auth_plugin_data, pem)?;
 
                 let out = buffer_set.new_write_buffer();
                 out.extend_from_slice(&encrypted);
@@ -728,12 +726,10 @@ impl<'a> Handshake<'a> {
         let auth_response = {
             match auth_plugin_name {
                 b"mysql_native_password" => {
-                    auth_mysql_native_password(&self.opts.password, &handshake.auth_plugin_data)
-                        .to_vec()
+                    auth_mysql_native_password(&self.password, &handshake.auth_plugin_data).to_vec()
                 }
                 b"caching_sha2_password" => {
-                    auth_caching_sha2_password(&self.opts.password, &handshake.auth_plugin_data)
-                        .to_vec()
+                    auth_caching_sha2_password(&self.password, &handshake.auth_plugin_data).to_vec()
                 }
                 plugin => {
                     return Err(Error::Unsupported(
@@ -807,9 +803,9 @@ impl<'a> Handshake<'a> {
 
                 if capability_flags.contains(CapabilityFlags::CLIENT_SSL) {
                     // TLS is active — send cleartext password (null-terminated)
-                    reject_nul_byte_in_opts(&self.opts.password, "password")?;
+                    reject_nul_byte_in_opts(&self.password, "password")?;
                     let out = buffer_set.new_write_buffer();
-                    out.extend_from_slice(self.opts.password.as_bytes());
+                    out.extend_from_slice(self.password.as_bytes());
                     out.push(0);
 
                     let seq = self.next_sequence_id;
@@ -837,6 +833,9 @@ impl<'a> Handshake<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::buffer::BufferSet;
     use crate::test_macros::{check, check_eq, check_err};
@@ -935,7 +934,7 @@ mod tests {
             tls_mode,
             ..Opts::default()
         };
-        let mut handshake = Handshake::new(&opts, tls_supported);
+        let mut handshake = Handshake::new(&opts, tls_supported)?;
         handshake.step(buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
         handshake.step(buffer_set)
@@ -949,7 +948,7 @@ mod tests {
             ..Opts::default()
         };
         let mut buffer_set = BufferSet::new();
-        let mut handshake = Handshake::new(&opts, false);
+        let mut handshake = Handshake::new(&opts, false)?;
         handshake.step(&mut buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(
             SERVER_CAPABILITIES.difference(CapabilityFlags::CLIENT_CONNECT_WITH_DB),
@@ -978,7 +977,7 @@ mod tests {
             ),
         ] {
             let mut buffer_set = BufferSet::new();
-            let mut handshake = Handshake::new(&opts, false);
+            let mut handshake = Handshake::new(&opts, false)?;
             handshake.step(&mut buffer_set)?;
             buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
             let error = check_err!(handshake.step(&mut buffer_set));
@@ -993,7 +992,7 @@ mod tests {
             password: "se\0cret".to_string(),
             ..Opts::default()
         };
-        let mut handshake = Handshake::new(&opts, true);
+        let mut handshake = Handshake::new(&opts, true)?;
         handshake.capability_flags = Some(SERVER_CAPABILITIES);
         handshake.state = HandshakeState::WaitingFinalAuthResult { caching_sha2: true };
         let mut buffer_set = BufferSet::new();
@@ -1011,6 +1010,57 @@ mod tests {
     fn check_nul_byte_error(error: &Error, field: &str) -> crate::error::Result<()> {
         check!(
             matches!(error, Error::InvalidOpts(message) if *message == format!("NUL byte in {field}")),
+            "{error:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn password_fn_takes_precedence_and_is_called_once_per_handshake() -> crate::error::Result<()> {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let opts = Opts {
+            password: "static".to_string(),
+            password_fn: Some(Arc::new(move || {
+                let call = counter.fetch_add(1, Ordering::SeqCst);
+                Ok(format!("dynamic{call}"))
+            })),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, true)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+        handshake.step(&mut buffer_set)?;
+
+        let challenge = b"01234567890123456789";
+        buffer_set.read_buffer = [&b"\xFEcaching_sha2_password\0"[..], challenge, b"\0"].concat();
+        handshake.step(&mut buffer_set)?;
+        check_eq!(
+            buffer_set.write_buffer_mut()[4..],
+            auth_caching_sha2_password("dynamic0", challenge)
+        );
+
+        buffer_set.read_buffer = vec![0x01, 0x04];
+        handshake.step(&mut buffer_set)?;
+        check_eq!(buffer_set.write_buffer_mut()[4..], *b"dynamic0\0");
+        check_eq!(calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn password_fn_error_propagates() -> crate::error::Result<()> {
+        let opts = Opts {
+            password: "static".to_string(),
+            password_fn: Some(Arc::new(|| {
+                Err(Error::ClientSideAuth("vault unavailable".to_string()))
+            })),
+            ..Opts::default()
+        };
+        let error = check_err!(Handshake::new(&opts, false));
+        check!(
+            matches!(&error, Error::ClientSideAuth(message) if message == "vault unavailable"),
             "{error:?}"
         );
         Ok(())
