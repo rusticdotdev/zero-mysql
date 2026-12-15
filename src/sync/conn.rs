@@ -4,9 +4,7 @@ use crate::buffer_pool::PooledBufferSet;
 use crate::constant::CapabilityFlags;
 use crate::error::{Error, Result};
 use crate::nightly::unlikely;
-use crate::protocol::TextRowPayload;
 use crate::protocol::command::Action;
-use crate::protocol::command::ColumnDefinition;
 use crate::protocol::command::StateMachine;
 use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, write_bulk_execute};
 use crate::protocol::command::merge_handler_error;
@@ -21,8 +19,7 @@ use crate::protocol::command::utility::write_ping;
 use crate::protocol::command::utility::write_reset_connection;
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
-use crate::protocol::primitive::read_string_lenenc;
-use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
+use crate::protocol::response::ErrPayloadBytes;
 use crate::protocol::r#trait::{BinaryResultSetHandler, TextResultSetHandler, param::Params};
 use std::net::TcpStream;
 #[cfg(unix)]
@@ -135,7 +132,7 @@ impl Conn {
 
         let (initial_handshake, capability_flags, mariadb_capabilities) = handshake.finish()?;
 
-        let conn = Self {
+        let mut conn = Self {
             stream: conn_stream,
             buffer_set,
             initial_handshake,
@@ -144,16 +141,6 @@ impl Conn {
             in_transaction: false,
             is_broken: false,
         };
-
-        // Upgrade to Unix socket if connected via TCP to loopback
-        #[cfg(unix)]
-        let mut conn = if opts.upgrade_to_unix_socket && conn.stream.is_tcp_loopback() {
-            conn.try_upgrade_to_unix_socket(opts)
-        } else {
-            conn
-        };
-        #[cfg(not(unix))]
-        let mut conn = conn;
 
         // Execute init command if specified
         if let Some(init_command) = &opts.init_command {
@@ -208,39 +195,6 @@ impl Conn {
             false => Ok(std::mem::DropGuard::new(self, |conn: &'a mut Self| {
                 conn.is_broken = true
             })),
-        }
-    }
-
-    /// Try to upgrade to Unix socket connection.
-    /// Returns upgraded conn on success, original conn on failure.
-    #[cfg(unix)]
-    fn try_upgrade_to_unix_socket(mut self, opts: &crate::opts::Opts) -> Self {
-        // Query the server for its Unix socket path
-        let mut handler = SocketPathHandler { path: None };
-        if self.query("SELECT @@socket", &mut handler).is_err() {
-            return self;
-        }
-
-        let socket_path = match handler.path {
-            Some(p) if !p.is_empty() => p,
-            _ => return self,
-        };
-
-        // Connect via Unix socket
-        let unix_stream = match UnixStream::connect(&socket_path) {
-            Ok(s) => s,
-            Err(_) => return self,
-        };
-        let stream = Stream::unix(unix_stream);
-
-        // Create new connection over Unix socket (re-handshakes)
-        // Disable upgrade_to_unix_socket to prevent infinite recursion
-        let mut opts_unix = opts.clone();
-        opts_unix.upgrade_to_unix_socket = false;
-
-        match Self::new_with_stream(stream, &opts_unix) {
-            Ok(new_conn) => new_conn,
-            Err(_) => self,
         }
     }
 
@@ -689,35 +643,4 @@ fn write_handshake_payload(
     }
     stream.flush()?;
     Ok(())
-}
-
-/// Handler to capture socket path from SELECT @@socket query
-#[cfg(unix)]
-struct SocketPathHandler {
-    path: Option<String>,
-}
-
-#[cfg(unix)]
-impl TextResultSetHandler for SocketPathHandler {
-    fn no_result_set(&mut self, _: OkPayloadBytes) -> Result<()> {
-        Ok(())
-    }
-    fn resultset_start(&mut self, _: &[ColumnDefinition<'_>]) -> Result<()> {
-        Ok(())
-    }
-    fn resultset_end(&mut self, _: OkPayloadBytes) -> Result<()> {
-        Ok(())
-    }
-    fn row(&mut self, _: &[ColumnDefinition<'_>], row: TextRowPayload<'_>) -> Result<()> {
-        // 0xFB indicates NULL value
-        if row.0.first() == Some(&0xFB) {
-            return Ok(());
-        }
-        // Parse the first length-encoded string
-        let (value, _) = read_string_lenenc(row.0)?;
-        if !value.is_empty() {
-            self.path = Some(String::from_utf8_lossy(value).into_owned());
-        }
-        Ok(())
-    }
 }

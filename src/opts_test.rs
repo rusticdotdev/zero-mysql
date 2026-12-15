@@ -15,7 +15,6 @@ fn default_opts() -> crate::error::Result<()> {
     check!(opts.user.is_empty());
     check!(opts.password.is_empty());
     check_eq!(opts.tls_mode, TlsMode::Prefer);
-    check!(opts.upgrade_to_unix_socket);
     check!(opts.init_command.is_none());
     check!(opts.pool_reset_conn);
     check_eq!(opts.pool_max_idle_conn, 100);
@@ -121,16 +120,6 @@ fn parse_tcp_nodelay_param() -> crate::error::Result<()> {
 
     let opts2 = Opts::try_from("mysql://localhost?tcp_nodelay=true")?;
     check!(opts2.tcp_nodelay);
-    Ok(())
-}
-
-#[test]
-fn parse_upgrade_to_unix_socket_param() -> crate::error::Result<()> {
-    let opts1 = Opts::try_from("mysql://localhost?upgrade_to_unix_socket=false")?;
-    check!(!opts1.upgrade_to_unix_socket);
-
-    let opts2 = Opts::try_from("mysql://localhost?upgrade_to_unix_socket=true")?;
-    check!(opts2.upgrade_to_unix_socket);
     Ok(())
 }
 

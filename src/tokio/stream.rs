@@ -96,27 +96,6 @@ impl Stream {
             Self::Unix(reader) => reader.get_mut().flush().await,
         }
     }
-
-    /// Returns true if this is a TCP connection to a loopback address
-    pub fn is_tcp_loopback(&self) -> bool {
-        match self {
-            Self::Tcp(r) => r
-                .get_ref()
-                .peer_addr()
-                .map(|addr| addr.ip().is_loopback())
-                .unwrap_or(false),
-            #[cfg(feature = "tokio-tls")]
-            Self::Tls(r) => r
-                .get_ref()
-                .get_ref()
-                .0
-                .peer_addr()
-                .map(|addr| addr.ip().is_loopback())
-                .unwrap_or(false),
-            #[cfg(unix)]
-            Self::Unix(_) => false,
-        }
-    }
 }
 
 async fn read_buf_exact_impl<R: AsyncReadExt + Unpin>(

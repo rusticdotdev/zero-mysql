@@ -194,19 +194,4 @@ impl Stream {
             StreamInner::Unix(r) => r.flush().await,
         }
     }
-
-    // --- Misc ---
-
-    pub fn is_tcp_loopback(&self) -> bool {
-        match &self.inner {
-            StreamInner::Tcp(r) => r
-                .peer_addr()
-                .map(|addr| addr.ip().is_loopback())
-                .unwrap_or(false),
-            #[cfg(feature = "compio-tls")]
-            StreamInner::Tls(_) => false,
-            #[cfg(unix)]
-            StreamInner::Unix(_) => false,
-        }
-    }
 }

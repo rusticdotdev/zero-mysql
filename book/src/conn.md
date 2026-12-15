@@ -50,17 +50,3 @@ let mut conn = Conn::new(opts)?;
 ## Connection Options
 
 See [`Opts`](https://docs.rs/zero-mysql/latest/zero_mysql/struct.Opts.html) for all available connection options and URL query parameters.
-
-## Upgrade to Unix Socket
-
-By default, `upgrade_to_unix_socket` is `true`.
-
-If the connection is made via TCP to localhost, the driver queries `SELECT @@socket` to get the Unix socket path, then reconnects using the socket for better performance.
-
-For production, disable this flag and manually specify the socket address:
-
-```rust,ignore
-let mut opts = Opts::try_from("mysql://test:1234@localhost")?;
-opts.upgrade_to_unix_socket = false;
-let mut conn = Conn::new(opts)?;
-```

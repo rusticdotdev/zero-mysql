@@ -120,12 +120,6 @@ pub struct Opts {
     #[cfg(any(feature = "sync-tls", feature = "tokio-tls", feature = "compio-tls"))]
     pub tls_config: Option<Arc<rustls::ClientConfig>>,
 
-    /// When connected via TCP, read `SELECT @@socket` and reconnect to the unix socket.
-    /// Only has effect on Unix platforms.
-    ///
-    /// Default: `true`
-    pub upgrade_to_unix_socket: bool,
-
     /// SQL command to execute after connection is established.
     ///
     /// Default: `None`
@@ -178,7 +172,6 @@ impl Default for Opts {
             tls_mode: TlsMode::Prefer,
             #[cfg(any(feature = "sync-tls", feature = "tokio-tls", feature = "compio-tls"))]
             tls_config: None,
-            upgrade_to_unix_socket: true,
             init_command: None,
             pool_reset_conn: true,
             pool_max_idle_conn: 100,
@@ -233,7 +226,6 @@ fn percent_decode(s: &str) -> Result<String, Error> {
 /// - `tls_mode`: `disable`, `prefer`, `require`
 /// - `compress`
 /// - `tcp_nodelay`
-/// - `upgrade_to_unix_socket`
 /// - `init_command`
 /// - `pool_reset_conn`
 /// - `pool_max_idle_conn`
@@ -311,7 +303,6 @@ impl TryFrom<&Url> for Opts {
                 }
                 "compress" => opts.compress = parse_bool(&key, &value)?,
                 "tcp_nodelay" => opts.tcp_nodelay = parse_bool(&key, &value)?,
-                "upgrade_to_unix_socket" => opts.upgrade_to_unix_socket = parse_bool(&key, &value)?,
                 "init_command" => opts.init_command = Some(value.into_owned()),
                 "pool_reset_conn" => opts.pool_reset_conn = parse_bool(&key, &value)?,
                 "pool_max_idle_conn" => opts.pool_max_idle_conn = parse_usize(&key, &value)?,
