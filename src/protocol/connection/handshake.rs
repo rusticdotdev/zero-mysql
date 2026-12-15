@@ -254,12 +254,21 @@ pub fn read_caching_sha2_password_fast_auth_result(
     }
 }
 
+fn reject_nul_byte_in_opts(value: &str, field: &str) -> Result<()> {
+    if value.as_bytes().contains(&0) {
+        return Err(Error::InvalidOpts(format!("NUL byte in {field}")));
+    }
+    Ok(())
+}
+
 /// Encrypt password for caching_sha2_password full auth via RSA.
 ///
 /// XORs the null-terminated password with the scramble (cyclically),
 /// then RSA-OAEP-SHA1 encrypts with the server's public key.
 fn rsa_encrypt_password(password: &str, scramble: &[u8], pem_str: &str) -> Result<Vec<u8>> {
     use aws_lc_rs::rsa::{OAEP_SHA1_MGF1SHA1, OaepPublicEncryptingKey, PublicEncryptingKey};
+
+    reject_nul_byte_in_opts(password, "password")?;
 
     let pem_data = pem::parse(pem_str)
         .map_err(|e| Error::ProtocolBug(eyre!("failed to parse RSA public key PEM: {}", e)))?;
@@ -693,6 +702,11 @@ impl<'a> Handshake<'a> {
     fn write_handshake_response(&self, buffer_set: &mut BufferSet) -> Result<()> {
         buffer_set.new_write_buffer();
 
+        reject_nul_byte_in_opts(&self.opts.user, "user")?;
+        if let Some(db) = &self.opts.db {
+            reject_nul_byte_in_opts(db, "db")?;
+        }
+
         let handshake = self.initial_handshake.as_ref().ok_or_else(|| {
             Error::ProtocolBug(eyre!(
                 "initial_handshake not set in write_handshake_response"
@@ -793,6 +807,7 @@ impl<'a> Handshake<'a> {
 
                 if capability_flags.contains(CapabilityFlags::CLIENT_SSL) {
                     // TLS is active — send cleartext password (null-terminated)
+                    reject_nul_byte_in_opts(&self.opts.password, "password")?;
                     let out = buffer_set.new_write_buffer();
                     out.extend_from_slice(self.opts.password.as_bytes());
                     out.push(0);
@@ -941,6 +956,63 @@ mod tests {
             0,
         );
         check_err!(handshake.step(&mut buffer_set));
+        Ok(())
+    }
+
+    #[test]
+    fn handshake_response_rejects_nul_byte() -> crate::error::Result<()> {
+        for (opts, field) in [
+            (
+                Opts {
+                    user: "al\0ice".to_string(),
+                    ..Opts::default()
+                },
+                "user",
+            ),
+            (
+                Opts {
+                    db: Some("ap\0p".to_string()),
+                    ..Opts::default()
+                },
+                "db",
+            ),
+        ] {
+            let mut buffer_set = BufferSet::new();
+            let mut handshake = Handshake::new(&opts, false);
+            handshake.step(&mut buffer_set)?;
+            buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+            let error = check_err!(handshake.step(&mut buffer_set));
+            check_nul_byte_error(&error, field)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn full_auth_over_tls_rejects_nul_byte_in_password() -> crate::error::Result<()> {
+        let opts = Opts {
+            password: "se\0cret".to_string(),
+            ..Opts::default()
+        };
+        let mut handshake = Handshake::new(&opts, true);
+        handshake.capability_flags = Some(SERVER_CAPABILITIES);
+        handshake.state = HandshakeState::WaitingFinalAuthResult { caching_sha2: true };
+        let mut buffer_set = BufferSet::new();
+        buffer_set.read_buffer = vec![0x01, 0x04];
+        let error = check_err!(handshake.step(&mut buffer_set));
+        check_nul_byte_error(&error, "password")
+    }
+
+    #[test]
+    fn rsa_encrypt_password_rejects_nul_byte() -> crate::error::Result<()> {
+        let error = check_err!(rsa_encrypt_password("se\0cret", b"0123456789", ""));
+        check_nul_byte_error(&error, "password")
+    }
+
+    fn check_nul_byte_error(error: &Error, field: &str) -> crate::error::Result<()> {
+        check!(
+            matches!(error, Error::InvalidOpts(message) if *message == format!("NUL byte in {field}")),
+            "{error:?}"
+        );
         Ok(())
     }
 
