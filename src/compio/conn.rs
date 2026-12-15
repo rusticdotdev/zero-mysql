@@ -483,24 +483,17 @@ impl Conn {
 
     pub async fn ping(&mut self) -> Result<()> {
         write_ping(self.buffer_set.new_write_buffer());
-        let mut guard = self.mark_broken_on_drop()?;
-        let conn: &mut Self = &mut guard;
-        conn.write_payload().await?;
-        conn.buffer_set.read_buffer.clear();
-        let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer).await?;
-        std::mem::DropGuard::dismiss(guard);
-        Ok(())
+        let mut handler = DropHandler::default();
+        let mut query = Query::new(&mut handler);
+        self.drive(&mut query).await
     }
 
     pub async fn reset(&mut self) -> Result<()> {
         write_reset_connection(self.buffer_set.new_write_buffer());
-        let mut guard = self.mark_broken_on_drop()?;
-        let conn: &mut Self = &mut guard;
-        conn.write_payload().await?;
-        conn.buffer_set.read_buffer.clear();
-        let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer).await?;
-        conn.in_transaction = false;
-        std::mem::DropGuard::dismiss(guard);
+        let mut handler = DropHandler::default();
+        let mut query = Query::new(&mut handler);
+        self.drive(&mut query).await?;
+        self.in_transaction = false;
         Ok(())
     }
 

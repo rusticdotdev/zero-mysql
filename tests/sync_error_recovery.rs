@@ -119,3 +119,29 @@ fn idle_timeout_marks_connection_broken() -> Result<(), Error> {
     check!(conn.is_broken());
     Ok(())
 }
+
+#[test]
+fn idle_timeout_is_returned_by_ping() -> Result<(), Error> {
+    let mut conn = get_conn()?;
+    conn.query_drop("SET SESSION wait_timeout = 1")?;
+    std::thread::sleep(std::time::Duration::from_secs(3));
+
+    let error = check_err!(conn.ping());
+
+    check!(error.is_connection_broken(), "{error:?}");
+    check!(conn.is_broken());
+    Ok(())
+}
+
+#[test]
+fn idle_timeout_is_returned_by_reset() -> Result<(), Error> {
+    let mut conn = get_conn()?;
+    conn.query_drop("SET SESSION wait_timeout = 1")?;
+    std::thread::sleep(std::time::Duration::from_secs(3));
+
+    let error = check_err!(conn.reset());
+
+    check!(error.is_connection_broken(), "{error:?}");
+    check!(conn.is_broken());
+    Ok(())
+}
