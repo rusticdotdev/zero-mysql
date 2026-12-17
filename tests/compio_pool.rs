@@ -9,6 +9,7 @@ use zero_mysql::Opts;
 use zero_mysql::compio::Pool;
 
 include!("common/check.rs");
+include!("common/check_eq.rs");
 
 fn test_url() -> String {
     std::env::var("DATABASE_URL")
@@ -40,6 +41,25 @@ async fn pool_max_concurrency() -> Result<(), Box<dyn std::error::Error>> {
     drop(first);
     waiter.await.map_err(|err| err.to_string())??;
     check!(acquired.get());
+    Ok(())
+}
+
+#[compio::test]
+async fn pool_no_reset_conn() -> Result<(), Box<dyn std::error::Error>> {
+    let mut opts = Opts::try_from(test_url().as_str())?;
+    opts.pool_reset_conn = false;
+    let pool = Pool::new(opts);
+
+    let mut first = pool.get().await?;
+    let first_id = first.connection_id();
+    first.query_drop("SET @pool_test = 'kept'").await?;
+    drop(first);
+
+    let mut second = pool.get().await?;
+    check_eq!(second.connection_id(), first_id);
+    let mut stmt = second.prepare("SELECT @pool_test").await?;
+    let row: Option<(Option<String>,)> = second.exec_first(&mut stmt, ()).await?;
+    check_eq!(row, Some((Some("kept".to_string()),)));
     Ok(())
 }
 

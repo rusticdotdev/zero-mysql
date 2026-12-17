@@ -69,19 +69,27 @@ impl Pool {
         if conn.is_broken() {
             return;
         }
+        if !self.opts.pool_reset_conn {
+            self.push_idle(conn);
+            return;
+        }
         let pool = Rc::clone(self);
         let reset = async move {
             if conn.reset().await.is_ok() {
-                let mut conns = pool.conns.borrow_mut();
-                if conns.len() < pool.max_idle {
-                    conns.push(conn);
-                }
+                pool.push_idle(conn);
             }
             drop(permit);
         };
         // Without a runtime (e.g. during shutdown) the connection cannot be
         // reset, so it is dropped instead of returned to the pool.
         let _ = compio::runtime::Runtime::try_with_current(|rt| rt.spawn(reset).detach());
+    }
+
+    fn push_idle(&self, conn: Conn) {
+        let mut conns = self.conns.borrow_mut();
+        if conns.len() < self.max_idle {
+            conns.push(conn);
+        }
     }
 }
 
