@@ -1,5 +1,7 @@
 use crate::constant::ColumnType;
 use crate::protocol::r#trait::param::{Params, TypedParam};
+#[cfg(any(feature = "with-jiff", feature = "with-time"))]
+use crate::test_macros::check_err;
 use crate::test_macros::{check, check_eq};
 
 #[test]
@@ -326,5 +328,38 @@ fn params_slice_strings() -> crate::error::Result<()> {
     Params::encode_values(&values, &mut out)?;
     // "hello" = 1 (len) + 5 (data), "world" = 1 (len) + 5 (data)
     check_eq!(out.len(), 12);
+    Ok(())
+}
+
+#[cfg(any(feature = "with-jiff", feature = "with-time"))]
+#[test]
+fn mysql_year_range() -> crate::error::Result<()> {
+    use crate::protocol::r#trait::param::mysql_year;
+
+    check_eq!(mysql_year(0)?, 0);
+    check_eq!(mysql_year(9999)?, 9999);
+    for year in [i32::MIN, -1, 10_000, 0x1_07E8, i32::MAX] {
+        let err = check_err!(mysql_year(year));
+        check!(matches!(err, crate::error::Error::Encode(_)));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "with-time")]
+#[test]
+fn param_time_year_out_of_range() -> crate::error::Result<()> {
+    let date = time::Date::MIN;
+    let whole_seconds = date.midnight();
+    let with_micros = whole_seconds + time::Duration::microseconds(1);
+
+    let mut out = Vec::new();
+    for result in [
+        date.encode_value(&mut out),
+        whole_seconds.encode_value(&mut out),
+        with_micros.encode_value(&mut out),
+    ] {
+        let err = check_err!(result);
+        check!(matches!(err, crate::error::Error::Encode(_)));
+    }
     Ok(())
 }

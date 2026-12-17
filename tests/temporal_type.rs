@@ -12,6 +12,8 @@ use zero_mysql::raw::parse_value;
 use zero_mysql::value::Value;
 
 include!("common/check_eq.rs");
+#[cfg(feature = "with-time")]
+include!("common/check_err.rs");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DatetimeType {
@@ -226,5 +228,22 @@ fn datetime6_binary_protocol_insert() -> Result<()> {
         "ymd-hms-micro input returns Datetime11"
     );
 
+    Ok(())
+}
+
+#[cfg(feature = "with-time")]
+#[test]
+fn year_out_of_range_keeps_connection_usable() -> Result<()> {
+    let mut conn = zero_mysql::sync::Conn::new(test_url().as_str())?;
+    let mut stmt = conn.prepare("SELECT CAST(? AS CHAR)")?;
+
+    let err = check_err!(conn.exec_drop(&mut stmt, (time::Date::MIN,)));
+    check_eq!(
+        err.to_string(),
+        "Encode error: year out of range: -9999, MySQL supports 0 to 9999"
+    );
+
+    let row: Option<(String,)> = conn.exec_first(&mut stmt, ("ok",))?;
+    check_eq!(row, Some(("ok".to_string(),)));
     Ok(())
 }

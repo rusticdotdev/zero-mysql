@@ -1,6 +1,8 @@
 use auto_impl::auto_impl;
 
 use crate::constant::ColumnType;
+#[cfg(any(feature = "with-jiff", feature = "with-time"))]
+use crate::error::Error;
 use crate::error::Result;
 use crate::protocol::primitive::*;
 
@@ -567,6 +569,23 @@ impl TypedParam for &uuid::Uuid {
 }
 
 // ============================================================================
+// Date support
+// ============================================================================
+
+#[cfg(any(feature = "with-jiff", feature = "with-time"))]
+pub(super) fn mysql_year(year: impl Into<i32>) -> Result<u16> {
+    let year = year.into();
+    u16::try_from(year)
+        .ok()
+        .filter(|year| *year <= 9999)
+        .ok_or_else(|| {
+            Error::Encode(format!(
+                "year out of range: {year}, MySQL supports 0 to 9999"
+            ))
+        })
+}
+
+// ============================================================================
 // jiff support
 // ============================================================================
 
@@ -579,7 +598,7 @@ impl TypedParam for jiff::civil::Date {
 
     fn encode_value(&self, out: &mut Vec<u8>) -> Result<()> {
         out.push(4); // length
-        write_int_2(out, u16::try_from(self.year()).unwrap_or(0));
+        write_int_2(out, mysql_year(self.year())?);
         out.push(self.month() as u8);
         out.push(self.day() as u8);
         Ok(())
@@ -626,7 +645,7 @@ impl TypedParam for jiff::civil::DateTime {
         let micros = self.subsec_nanosecond().cast_unsigned() / 1000;
         if micros > 0 {
             out.push(11); // length
-            write_int_2(out, u16::try_from(self.year()).unwrap_or(0));
+            write_int_2(out, mysql_year(self.year())?);
             out.push(self.month() as u8);
             out.push(self.day() as u8);
             out.push(self.hour() as u8);
@@ -635,7 +654,7 @@ impl TypedParam for jiff::civil::DateTime {
             write_int_4(out, micros);
         } else {
             out.push(7); // length
-            write_int_2(out, u16::try_from(self.year()).unwrap_or(0));
+            write_int_2(out, mysql_year(self.year())?);
             out.push(self.month() as u8);
             out.push(self.day() as u8);
             out.push(self.hour() as u8);
@@ -659,7 +678,7 @@ impl TypedParam for time::Date {
 
     fn encode_value(&self, out: &mut Vec<u8>) -> Result<()> {
         out.push(4); // length
-        write_int_2(out, u16::try_from(self.year()).unwrap_or(0));
+        write_int_2(out, mysql_year(self.year())?);
         out.push(self.month() as u8);
         out.push(self.day());
         Ok(())
@@ -706,7 +725,7 @@ impl TypedParam for time::PrimitiveDateTime {
         let micros = self.microsecond();
         if micros > 0 {
             out.push(11); // length
-            write_int_2(out, u16::try_from(self.year()).unwrap_or(0));
+            write_int_2(out, mysql_year(self.year())?);
             out.push(self.month() as u8);
             out.push(self.day());
             out.push(self.hour());
@@ -715,7 +734,7 @@ impl TypedParam for time::PrimitiveDateTime {
             write_int_4(out, micros);
         } else {
             out.push(7); // length
-            write_int_2(out, u16::try_from(self.year()).unwrap_or(0));
+            write_int_2(out, mysql_year(self.year())?);
             out.push(self.month() as u8);
             out.push(self.day());
             out.push(self.hour());

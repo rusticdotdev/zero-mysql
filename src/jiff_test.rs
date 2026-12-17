@@ -173,3 +173,11 @@ fn datetime_rejects_zero_and_out_of_range() -> Result<()> {
     ));
     Ok(())
 }
+
+#[test]
+fn encode_rejects_year_out_of_range() -> Result<()> {
+    check_err!(encode(Date::constant(-5, 3, 1)));
+    check_err!(encode(DateTime::constant(-5, 3, 1, 0, 0, 0, 0)));
+    check_err!(encode(DateTime::constant(-5, 3, 1, 0, 0, 0, 1_000)));
+    Ok(())
+}
