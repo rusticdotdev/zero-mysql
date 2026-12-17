@@ -550,6 +550,7 @@ impl Conn {
     }
 
     pub async fn reset(&mut self, opts: &crate::opts::Opts) -> Result<()> {
+        let restore_sql = restore_session_sql(opts, &self.state)?;
         write_reset_connection(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
@@ -558,8 +559,7 @@ impl Conn {
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.stmt_cache.drain();
-        self.query_drop(&restore_session_sql(opts, &self.state))
-            .await
+        self.query_drop(&restore_sql).await
     }
 
     pub async fn close(mut self) -> Result<()> {

@@ -55,7 +55,10 @@ fn statement_from_another_connection_is_rejected() -> Result<(), Error> {
 fn statement_from_before_reset_is_rejected() -> Result<(), Error> {
     let mut conn = get_conn()?;
     let mut stmt = conn.prepare("SELECT ? + 10")?;
-    conn.reset(&Opts::default())?;
+    conn.reset(&Opts {
+        db: Some("test".to_string()),
+        ..Opts::default()
+    })?;
 
     check_rejected(&mut conn, &mut stmt)?;
 

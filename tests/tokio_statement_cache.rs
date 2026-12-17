@@ -150,7 +150,11 @@ async fn cache_is_cleared_by_reset() -> Result<(), Error> {
         conn.exec_first("SELECT ? + 10", (1_i64,)).await?,
         Some((11_i64,))
     );
-    conn.reset(&Opts::default()).await?;
+    conn.reset(&Opts {
+        db: Some("test".to_string()),
+        ..Opts::default()
+    })
+    .await?;
     check_eq!(
         conn.exec_first("SELECT ? + 20", (1_i64,)).await?,
         Some((21_i64,))

@@ -144,3 +144,28 @@ async fn pool_reset_conn_restores_session() -> Result<(), Box<dyn std::error::Er
     );
     Ok(())
 }
+
+#[compio::test]
+async fn pool_discards_connection_if_db_cannot_be_restored()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut opts = Opts::try_from(test_url().as_str())?;
+    opts.pool_max_concurrency = Some(1);
+    opts.pool_reset_conn = true;
+    opts.db = None;
+    let pool = Pool::new(opts)?;
+
+    let first = pool.get().await?;
+    let first_id = first.connection_id();
+    drop(first);
+
+    let mut second = pool.get().await?;
+    check_eq!(second.connection_id(), first_id);
+    second.query_drop("USE information_schema").await?;
+    drop(second);
+
+    let mut third = pool.get().await?;
+    check!(third.connection_id() != first_id);
+    let db: Option<(Option<String>,)> = third.exec_first("SELECT DATABASE()", ()).await?;
+    check_eq!(db, Some((None,)));
+    Ok(())
+}

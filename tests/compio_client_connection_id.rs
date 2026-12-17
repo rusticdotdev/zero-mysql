@@ -64,7 +64,11 @@ async fn statement_from_another_connection_is_rejected() -> Result<(), Error> {
 async fn statement_from_before_reset_is_rejected() -> Result<(), Error> {
     let mut conn = get_conn().await?;
     let mut stmt = conn.prepare("SELECT ? + 10").await?;
-    conn.reset(&Opts::default()).await?;
+    conn.reset(&Opts {
+        db: Some("test".to_string()),
+        ..Opts::default()
+    })
+    .await?;
 
     check_rejected(&mut conn, &mut stmt).await?;
 

@@ -138,7 +138,10 @@ fn statements_stay_cached_per_database() -> Result<(), Error> {
 fn cache_is_cleared_by_reset() -> Result<(), Error> {
     let mut conn = get_conn(100)?;
     check_eq!(conn.exec_first("SELECT ? + 10", (1_i64,))?, Some((11_i64,)));
-    conn.reset(&Opts::default())?;
+    conn.reset(&Opts {
+        db: Some("test".to_string()),
+        ..Opts::default()
+    })?;
     check_eq!(conn.exec_first("SELECT ? + 20", (1_i64,))?, Some((21_i64,)));
     check_eq!(conn.exec_first("SELECT ? + 10", (1_i64,))?, Some((11_i64,)));
     Ok(())
