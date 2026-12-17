@@ -3191,6 +3191,7 @@ dependencies = [
  "crossbeam-queue",
  "derive_more",
  "diesel",
+ "futures-rustls",
  "jiff",
  "log",
  "mysql",

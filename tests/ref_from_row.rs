@@ -163,7 +163,7 @@ struct Stats {
 /// Connects and fills a temporary `ref_rows` table with three rows.
 fn conn_with_rows() -> Result<Conn, Error> {
     let url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=disable".to_string());
+        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=insecure".to_string());
     let mut conn = Conn::new(url.as_str())?;
     conn.query_drop(
         "CREATE TEMPORARY TABLE ref_rows (

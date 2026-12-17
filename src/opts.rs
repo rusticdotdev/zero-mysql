@@ -10,13 +10,30 @@ use crate::error::Error;
 /// TLS connection mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TlsMode {
-    /// Don't use TLS (Insecure)
-    Disable,
-    /// Try TLS, fall back to unencrypted if the server does not support TLS (Insecure)
+    /// accept any auth method provided by the server
     #[default]
-    Prefer,
-    /// Require TLS (Recommended)
-    Require,
+    Insecure,
+    /// verifies the server cert and the trust chain
+    Pki,
+    /// reject all auth methods except mysql_native_password (MariaDB 11.4+)
+    MariaDbChannelBinding,
+    /// pki + channel binding
+    MariaDbHardened,
+}
+
+impl TlsMode {
+    pub(crate) fn requires_tls(self) -> bool {
+        self != Self::Insecure
+    }
+
+    #[cfg(any(feature = "sync-tls", feature = "tokio-tls", feature = "compio-tls"))]
+    pub(crate) fn requires_certificate_verification(self) -> bool {
+        matches!(self, Self::Pki | Self::MariaDbHardened)
+    }
+
+    pub(crate) fn requires_channel_binding(self) -> bool {
+        matches!(self, Self::MariaDbChannelBinding | Self::MariaDbHardened)
+    }
 }
 
 /// A configuration for connection
@@ -83,7 +100,7 @@ pub struct Opts {
 
     /// TLS connection mode.
     ///
-    /// Default: `TlsMode::Prefer`
+    /// Default: `TlsMode::Insecure`
     pub tls_mode: TlsMode,
 
     /// rustls client config for TLS connections.
@@ -169,7 +186,7 @@ impl Default for Opts {
             user: String::new(),
             password: String::new(),
             password_fn: None,
-            tls_mode: TlsMode::Prefer,
+            tls_mode: TlsMode::Insecure,
             #[cfg(any(feature = "sync-tls", feature = "tokio-tls", feature = "compio-tls"))]
             tls_config: None,
             init_command: None,
@@ -223,7 +240,7 @@ fn percent_decode(s: &str) -> Result<String, Error> {
 /// # Query Parameters
 ///
 /// - `socket`
-/// - `tls_mode`: `disable`, `prefer`, `require`
+/// - `tls_mode`: `insecure`, `pki`, `mariadb-channel-binding`, `mariadb-hardened`
 /// - `compress`
 /// - `tcp_nodelay`
 /// - `init_command`
@@ -249,7 +266,7 @@ fn percent_decode(s: &str) -> Result<String, Error> {
 /// let opts = Opts::try_from("mysql://root:password@localhost:3306/mydb").unwrap();
 ///
 /// // With query parameters
-/// let opts = Opts::try_from("mysql://localhost?tls_mode=require&compress=true").unwrap();
+/// let opts = Opts::try_from("mysql://localhost?tls_mode=pki&compress=true").unwrap();
 ///
 /// // Unix socket (hostname is ignored)
 /// let opts = Opts::try_from("mysql://localhost?socket=/var/run/mysqld/mysqld.sock").unwrap();
@@ -293,13 +310,16 @@ impl TryFrom<&Url> for Opts {
             match key.as_ref() {
                 "socket" => opts.socket = Some(value.into_owned()),
                 "tls_mode" => {
-                    opts.tls_mode = match value.as_ref() {
-                        "disable" => TlsMode::Disable,
-                        "prefer" => TlsMode::Prefer,
-                        "require" => TlsMode::Require,
+                    opts.tls_mode = match value.to_ascii_lowercase().as_str() {
+                        "insecure" => TlsMode::Insecure,
+                        "pki" => TlsMode::Pki,
+                        "mariadb-channel-binding" | "mariadbchannelbinding" => {
+                            TlsMode::MariaDbChannelBinding
+                        }
+                        "mariadb-hardened" | "mariadbhardened" => TlsMode::MariaDbHardened,
                         _ => {
                             return Err(Error::InvalidOpts(format!(
-                                "Invalid tls_mode: expected one of ['disable', 'prefer', 'require'], got {}",
+                                "Invalid tls_mode: expected one of ['insecure', 'pki', 'mariadb-channel-binding', 'mariadb-hardened'], got {}",
                                 value
                             )));
                         }

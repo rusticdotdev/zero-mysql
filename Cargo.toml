@@ -27,7 +27,7 @@ with-jiff = ["dep:jiff"]
 with-time = ["dep:time"]
 with-rust-decimal = ["dep:rust_decimal"]
 compio = ["dep:compio", "dep:tokio"]
-compio-tls = ["compio/rustls", "dep:rustls", "dep:rustls-platform-verifier"]
+compio-tls = ["compio/rustls", "dep:futures-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
 thiserror = "2"
@@ -36,6 +36,7 @@ tokio = { version = "1", features = ["sync"], optional = true }
 rustls = { version = "0.23", optional = true }
 rustls-platform-verifier = { version = "0.7", optional = true }
 tokio-rustls = { version = "0.26", optional = true }
+futures-rustls = { version = "0.26", default-features = false, optional = true }
 compio = { version = "0.19", features = [
   "io",
   "net",
@@ -172,6 +173,10 @@ required-features = ["compio"]
 [[test]]
 name = "compio_error_recovery"
 required-features = ["compio"]
+
+[[test]]
+name = "tls"
+required-features = ["sync-tls", "tokio-tls", "compio", "compio-tls"]
 
 [[test]]
 name = "diesel_crud"

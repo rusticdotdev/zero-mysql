@@ -23,6 +23,19 @@ impl<'a> OkPayloadBytes<'a> {
     pub fn bytes(&self) -> &[u8] {
         self.0
     }
+
+    pub(crate) fn info(&self) -> Result<&'a [u8]> {
+        let (_header, data) = read_int_1(self.0)?;
+        let (_affected_rows, data) = read_int_lenenc(data)?;
+        let (_last_insert_id, data) = read_int_lenenc(data)?;
+        let (_status_flags, data) = read_int_2(data)?;
+        let (_warnings, data) = read_int_2(data)?;
+        if data.is_empty() {
+            return Ok(data);
+        }
+        let (info, _session_state) = read_string_lenenc(data)?;
+        Ok(info)
+    }
 }
 
 /// The OK packet parsed from OkPayloadBytes

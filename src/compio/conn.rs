@@ -85,7 +85,8 @@ impl Conn {
         #[cfg(feature = "compio-tls")]
         let host = opts.host.clone();
 
-        let mut handshake = Handshake::new(opts, cfg!(feature = "compio-tls"))?;
+        let mut handshake =
+            Handshake::new(opts, cfg!(feature = "compio-tls") && conn_stream.is_tcp())?;
 
         loop {
             match handshake.step(&mut buffer_set)? {
@@ -103,6 +104,9 @@ impl Conn {
                     write_handshake_payload(&mut conn_stream, &mut buffer_set, sequence_id).await?;
                     let config = crate::tls::client_config(opts)?;
                     conn_stream = conn_stream.upgrade_to_tls(&host, config).await?;
+                    if let Some(certificate_fingerprint) = conn_stream.certificate_fingerprint() {
+                        handshake.set_certificate_fingerprint(certificate_fingerprint);
+                    }
                 }
                 #[cfg(not(feature = "compio-tls"))]
                 HandshakeAction::UpgradeTls { .. } => {

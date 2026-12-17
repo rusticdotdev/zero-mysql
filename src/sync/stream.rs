@@ -64,6 +64,18 @@ impl Stream {
         )))))
     }
 
+    #[cfg(feature = "sync-tls")]
+    pub(crate) fn certificate_fingerprint(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Tls(r) => Some(crate::tls::certificate_fingerprint(
+                r.get_ref().conn.peer_certificates()?.first()?,
+            )),
+            Self::Tcp(_) => None,
+            #[cfg(unix)]
+            Self::Unix(_) => None,
+        }
+    }
+
     pub fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
         match self {
             Self::Tcp(r) => r.read_exact(buf),

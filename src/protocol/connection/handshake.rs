@@ -10,9 +10,9 @@ use crate::constant::{
     MARIADB_CAPABILITIES_ENABLED, MAX_ALLOWED_PACKET, MariadbCapabilityFlags, UTF8MB4_GENERAL_CI,
 };
 use crate::error::{Error, Result, eyre};
-use crate::opts::{Opts, TlsMode};
+use crate::opts::Opts;
 use crate::protocol::primitive::*;
-use crate::protocol::response::ErrPayloadBytes;
+use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
 
 #[derive(Debug, Clone, Copy, FromBytes, KnownLayout, Immutable)]
 #[repr(C, packed)]
@@ -183,6 +183,22 @@ pub fn auth_mysql_native_password(password: &str, challenge: &[u8]) -> [u8; 20] 
     }
 
     result
+}
+
+fn certificate_digest(password: &str, scramble: &[u8], fingerprint: &[u8; 32]) -> String {
+    use sha1::Sha1;
+    use sha2::{Digest, Sha256};
+
+    let password_hash = Sha1::digest(Sha1::digest(password.as_bytes()));
+    let mut hasher = Sha256::new();
+    hasher.update(password_hash);
+    hasher.update(scramble);
+    hasher.update(fingerprint);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02X}"))
+        .collect()
 }
 
 /// caching_sha2_password authentication - initial response
@@ -381,6 +397,7 @@ pub struct Handshake<'a> {
     mariadb_capabilities: Option<MariadbCapabilityFlags>,
     /// Whether the driver can perform a TLS upgrade
     tls_supported: bool,
+    certificate_fingerprint: Option<[u8; 32]>,
 }
 
 impl<'a> Handshake<'a> {
@@ -397,7 +414,12 @@ impl<'a> Handshake<'a> {
             capability_flags: None,
             mariadb_capabilities: None,
             tls_supported,
+            certificate_fingerprint: None,
         })
+    }
+
+    pub fn set_certificate_fingerprint(&mut self, certificate_fingerprint: [u8; 32]) {
+        self.certificate_fingerprint = Some(certificate_fingerprint);
     }
 
     /// Drive the state machine forward
@@ -420,27 +442,34 @@ impl<'a> Handshake<'a> {
                 if self.opts.db.is_some() {
                     client_caps |= CapabilityFlags::CLIENT_CONNECT_WITH_DB;
                 }
-                let request_tls = match self.opts.tls_mode {
-                    TlsMode::Disable => false,
-                    TlsMode::Prefer => self.tls_supported,
-                    TlsMode::Require if !self.tls_supported => {
-                        return Err(Error::InvalidOpts(
-                            "TLS requested but TLS feature not enabled".to_string(),
-                        ));
-                    }
-                    TlsMode::Require => true,
-                };
-                if request_tls {
+                let requires_tls = self.opts.tls_mode.requires_tls();
+                if requires_tls && !self.tls_supported {
+                    return Err(Error::InvalidOpts(
+                        "TLS requested but the TLS feature is not enabled or the connection is not TCP"
+                            .to_string(),
+                    ));
+                }
+                if self.tls_supported {
                     client_caps |= CapabilityFlags::CLIENT_SSL;
                 }
 
                 let negotiated_caps = client_caps & handshake.capability_flags;
-                if self.opts.tls_mode == TlsMode::Require
-                    && !negotiated_caps.contains(CapabilityFlags::CLIENT_SSL)
-                {
+                if requires_tls && !negotiated_caps.contains(CapabilityFlags::CLIENT_SSL) {
                     return Err(Error::IncompatibleServer(
                         "TLS requested but not supported by server".to_string(),
                     ));
+                }
+                if self.opts.tls_mode.requires_channel_binding() {
+                    if !negotiated_caps.is_mariadb() {
+                        return Err(Error::IncompatibleServer(
+                            "channel binding requires MariaDB 11.4 or later".to_string(),
+                        ));
+                    }
+                    if self.password.is_empty() {
+                        return Err(Error::InvalidOpts(
+                            "channel binding requires a password".to_string(),
+                        ));
+                    }
                 }
                 if self.opts.db.is_some()
                     && !negotiated_caps.contains(CapabilityFlags::CLIENT_CONNECT_WITH_DB)
@@ -517,11 +546,7 @@ impl<'a> Handshake<'a> {
                     &buffer_set.initial_handshake[initial_handshake.auth_plugin_name.clone()];
 
                 match payload[0] {
-                    0x00 => {
-                        // OK packet - authentication succeeded
-                        self.state = HandshakeState::Connected;
-                        Ok(HandshakeAction::Finished)
-                    }
+                    0x00 => self.handle_auth_ok(payload),
                     0xFF => {
                         // ERR packet - authentication failed
                         Err(ErrPayloadBytes(payload).into())
@@ -540,6 +565,7 @@ impl<'a> Handshake<'a> {
                     0xFE => {
                         // Auth switch request
                         let auth_switch = read_auth_switch_request(payload)?;
+                        self.check_channel_binding_plugin(auth_switch.plugin_name)?;
 
                         // Compute auth response for new plugin
                         let (auth_response, is_caching_sha2) = match auth_switch.plugin_name {
@@ -586,11 +612,7 @@ impl<'a> Handshake<'a> {
                 }
 
                 match payload[0] {
-                    0x00 => {
-                        // OK packet - authentication succeeded
-                        self.state = HandshakeState::Connected;
-                        Ok(HandshakeAction::Finished)
-                    }
+                    0x00 => self.handle_auth_ok(payload),
                     0xFF => {
                         // ERR packet - authentication failed
                         Err(ErrPayloadBytes(payload).into())
@@ -612,10 +634,7 @@ impl<'a> Handshake<'a> {
                 }
 
                 match payload[0] {
-                    0x00 => {
-                        self.state = HandshakeState::Connected;
-                        Ok(HandshakeAction::Finished)
-                    }
+                    0x00 => self.handle_auth_ok(payload),
                     0xFF => Err(ErrPayloadBytes(payload).into()),
                     header => Err(Error::ProtocolBug(eyre!(
                         "unexpected packet header 0x{:02X} while waiting for caching_sha2 OK",
@@ -723,6 +742,7 @@ impl<'a> Handshake<'a> {
 
         // Compute auth response based on plugin name
         let auth_plugin_name = &buffer_set.initial_handshake[handshake.auth_plugin_name.clone()];
+        self.check_channel_binding_plugin(auth_plugin_name)?;
         let auth_response = {
             match auth_plugin_name {
                 b"mysql_native_password" => {
@@ -770,6 +790,50 @@ impl<'a> Handshake<'a> {
             write_string_null(out, auth_plugin_name);
         }
 
+        Ok(())
+    }
+
+    fn check_channel_binding_plugin(&self, plugin_name: &[u8]) -> Result<()> {
+        if self.opts.tls_mode.requires_channel_binding() && plugin_name != b"mysql_native_password"
+        {
+            return Err(Error::IncompatibleServer(format!(
+                "channel binding requires mysql_native_password but the server requested {}",
+                String::from_utf8_lossy(plugin_name)
+            )));
+        }
+        Ok(())
+    }
+
+    fn handle_auth_ok<'buf>(&mut self, payload: &[u8]) -> Result<HandshakeAction<'buf>> {
+        if self.opts.tls_mode.requires_channel_binding() {
+            self.verify_certificate_digest(payload)?;
+        }
+        self.state = HandshakeState::Connected;
+        Ok(HandshakeAction::Finished)
+    }
+
+    fn verify_certificate_digest(&self, payload: &[u8]) -> Result<()> {
+        let handshake = self
+            .initial_handshake
+            .as_ref()
+            .ok_or_else(|| Error::ProtocolBug(eyre!("initial_handshake not set")))?;
+        let fingerprint = self
+            .certificate_fingerprint
+            .as_ref()
+            .ok_or_else(|| Error::ProtocolBug(eyre!("certificate_fingerprint not set")))?;
+
+        let Some(digest) = OkPayloadBytes(payload).info()?.strip_prefix(&[0x01]) else {
+            return Err(Error::IncompatibleServer(
+                "the server did not send a certificate digest; channel binding requires MariaDB 11.4 or later"
+                    .to_string(),
+            ));
+        };
+        let expected = certificate_digest(&self.password, &handshake.auth_plugin_data, fingerprint);
+        if digest != expected.as_bytes() {
+            return Err(Error::ClientSideAuth(
+                "server certificate digest mismatch".to_string(),
+            ));
+        }
         Ok(())
     }
 
@@ -838,6 +902,7 @@ mod tests {
 
     use super::*;
     use crate::buffer::BufferSet;
+    use crate::opts::TlsMode;
     use crate::test_macros::{check, check_eq, check_err};
 
     #[test]
@@ -944,7 +1009,6 @@ mod tests {
     fn db_fails_when_server_lacks_connect_with_db() -> crate::error::Result<()> {
         let opts = Opts {
             db: Some("app".to_string()),
-            tls_mode: TlsMode::Disable,
             ..Opts::default()
         };
         let mut buffer_set = BufferSet::new();
@@ -1076,37 +1140,141 @@ mod tests {
     }
 
     #[test]
-    fn prefer_upgrades_tls_when_tls_supported() -> crate::error::Result<()> {
+    fn insecure_upgrades_tls_when_tls_supported() -> crate::error::Result<()> {
         let mut buffer_set = BufferSet::new();
-        let action = step_initial_handshake(TlsMode::Prefer, true, &mut buffer_set)?;
+        let action = step_initial_handshake(TlsMode::Insecure, true, &mut buffer_set)?;
         check!(matches!(action, HandshakeAction::UpgradeTls { .. }));
         Ok(())
     }
 
     #[test]
-    fn prefer_skips_tls_when_tls_unsupported() -> crate::error::Result<()> {
+    fn insecure_skips_tls_when_tls_unsupported() -> crate::error::Result<()> {
         let mut buffer_set = BufferSet::new();
-        let action = step_initial_handshake(TlsMode::Prefer, false, &mut buffer_set)?;
+        let action = step_initial_handshake(TlsMode::Insecure, false, &mut buffer_set)?;
         check!(matches!(action, HandshakeAction::WritePacket { .. }));
         Ok(())
     }
 
     #[test]
-    fn require_upgrades_tls_when_tls_supported() -> crate::error::Result<()> {
+    fn pki_upgrades_tls_when_tls_supported() -> crate::error::Result<()> {
         let mut buffer_set = BufferSet::new();
-        let action = step_initial_handshake(TlsMode::Require, true, &mut buffer_set)?;
+        let action = step_initial_handshake(TlsMode::Pki, true, &mut buffer_set)?;
         check!(matches!(action, HandshakeAction::UpgradeTls { .. }));
         Ok(())
     }
 
     #[test]
-    fn require_fails_when_tls_unsupported() -> crate::error::Result<()> {
+    fn tls_is_required_except_in_insecure_mode() -> crate::error::Result<()> {
+        for tls_mode in [
+            TlsMode::Pki,
+            TlsMode::MariaDbChannelBinding,
+            TlsMode::MariaDbHardened,
+        ] {
+            let mut buffer_set = BufferSet::new();
+            let error = check_err!(step_initial_handshake(tls_mode, false, &mut buffer_set));
+            check!(matches!(error, Error::InvalidOpts(_)), "{error:?}");
+        }
+        Ok(())
+    }
+
+    const CERTIFICATE_FINGERPRINT: [u8; 32] = [7; 32];
+    const CERTIFICATE_DIGEST: &[u8; 64] =
+        b"7CB61B0C6FE4DAFF5EE86F26FA0CAC449861CDF238FCC4270D6A036A67FA3ECB";
+
+    fn channel_binding_opts(password: &str) -> Opts {
+        Opts {
+            password: password.to_string(),
+            tls_mode: TlsMode::MariaDbChannelBinding,
+            ..Opts::default()
+        }
+    }
+
+    fn step_mariadb_login(handshake: &mut Handshake<'_>, response: Vec<u8>) -> Result<()> {
         let mut buffer_set = BufferSet::new();
-        check_err!(step_initial_handshake(
-            TlsMode::Require,
-            false,
-            &mut buffer_set
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(
+            SERVER_CAPABILITIES.difference(CapabilityFlags::CLIENT_LONG_PASSWORD),
+            MARIADB_CAPABILITIES_ENABLED.bits(),
+        );
+        handshake.step(&mut buffer_set)?;
+        handshake.set_certificate_fingerprint(CERTIFICATE_FINGERPRINT);
+        handshake.step(&mut buffer_set)?;
+        buffer_set.read_buffer = response;
+        let action = handshake.step(&mut buffer_set)?;
+        check!(matches!(action, HandshakeAction::Finished));
+        Ok(())
+    }
+
+    fn ok_packet_with_digest(digest: &[u8]) -> Vec<u8> {
+        [&[0x00, 0, 0, 2, 0, 0, 0, 65, 0x01][..], digest].concat()
+    }
+
+    #[test]
+    fn channel_binding_accepts_matching_certificate_digest() -> crate::error::Result<()> {
+        let opts = channel_binding_opts("1234");
+        let mut handshake = Handshake::new(&opts, true)?;
+        step_mariadb_login(&mut handshake, ok_packet_with_digest(CERTIFICATE_DIGEST))
+    }
+
+    #[test]
+    fn channel_binding_rejects_mismatched_certificate_digest() -> crate::error::Result<()> {
+        let opts = channel_binding_opts("1234");
+        let mut handshake = Handshake::new(&opts, true)?;
+        let error = check_err!(step_mariadb_login(
+            &mut handshake,
+            ok_packet_with_digest(&[b'0'; 64])
         ));
+        check!(matches!(error, Error::ClientSideAuth(_)), "{error:?}");
+        check_err!(handshake.finish());
+        Ok(())
+    }
+
+    #[test]
+    fn channel_binding_rejects_missing_certificate_digest() -> crate::error::Result<()> {
+        let opts = channel_binding_opts("1234");
+        let mut handshake = Handshake::new(&opts, true)?;
+        let error = check_err!(step_mariadb_login(
+            &mut handshake,
+            vec![0x00, 0, 0, 2, 0, 0, 0]
+        ));
+        check!(matches!(error, Error::IncompatibleServer(_)), "{error:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn channel_binding_rejects_caching_sha2_password() -> crate::error::Result<()> {
+        let opts = channel_binding_opts("1234");
+        let mut handshake = Handshake::new(&opts, true)?;
+        let error = check_err!(step_mariadb_login(
+            &mut handshake,
+            [
+                &b"\xFEcaching_sha2_password\0"[..],
+                b"01234567890123456789\0"
+            ]
+            .concat()
+        ));
+        check!(matches!(error, Error::IncompatibleServer(_)), "{error:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn channel_binding_rejects_empty_password() -> crate::error::Result<()> {
+        let opts = channel_binding_opts("");
+        let mut handshake = Handshake::new(&opts, true)?;
+        let error = check_err!(step_mariadb_login(&mut handshake, Vec::new()));
+        check!(matches!(error, Error::InvalidOpts(_)), "{error:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn channel_binding_rejects_mysql() -> crate::error::Result<()> {
+        let opts = channel_binding_opts("1234");
+        let mut handshake = Handshake::new(&opts, true)?;
+        let mut buffer_set = BufferSet::new();
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        let error = check_err!(handshake.step(&mut buffer_set));
+        check!(matches!(error, Error::IncompatibleServer(_)), "{error:?}");
         Ok(())
     }
 }

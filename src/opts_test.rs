@@ -14,7 +14,7 @@ fn default_opts() -> crate::error::Result<()> {
     check!(opts.socket.is_none());
     check!(opts.user.is_empty());
     check!(opts.password.is_empty());
-    check_eq!(opts.tls_mode, TlsMode::Prefer);
+    check_eq!(opts.tls_mode, TlsMode::Insecure);
     check!(opts.init_command.is_none());
     check!(opts.pool_reset_conn);
     check_eq!(opts.pool_max_idle_conn, 100);
@@ -85,21 +85,41 @@ fn parse_socket_param() -> crate::error::Result<()> {
 
 #[test]
 fn parse_tls_mode_param() -> crate::error::Result<()> {
-    let opts1 = Opts::try_from("mysql://localhost?tls_mode=disable")?;
-    check_eq!(opts1.tls_mode, TlsMode::Disable);
-
-    let opts2 = Opts::try_from("mysql://localhost?tls_mode=prefer")?;
-    check_eq!(opts2.tls_mode, TlsMode::Prefer);
-
-    let opts3 = Opts::try_from("mysql://localhost?tls_mode=require")?;
-    check_eq!(opts3.tls_mode, TlsMode::Require);
+    for (value, expected) in [
+        ("insecure", TlsMode::Insecure),
+        ("pki", TlsMode::Pki),
+        ("mariadb-channel-binding", TlsMode::MariaDbChannelBinding),
+        ("mariadbchannelbinding", TlsMode::MariaDbChannelBinding),
+        ("mariadb-hardened", TlsMode::MariaDbHardened),
+        ("mariadbhardened", TlsMode::MariaDbHardened),
+        ("PKI", TlsMode::Pki),
+        ("MariaDbChannelBinding", TlsMode::MariaDbChannelBinding),
+        ("MariaDbHardened", TlsMode::MariaDbHardened),
+    ] {
+        let opts = Opts::try_from(format!("mysql://localhost?tls_mode={value}").as_str())?;
+        check_eq!(opts.tls_mode, expected);
+    }
     Ok(())
 }
 
 #[test]
 fn parse_invalid_tls_mode_param() -> crate::error::Result<()> {
-    let err = check_err!(Opts::try_from("mysql://localhost?tls_mode=true"));
-    check!(err.to_string().contains("Invalid tls_mode"));
+    for value in [
+        "true",
+        "disable",
+        "prefer",
+        "require",
+        "channel-binding",
+        "hardened",
+    ] {
+        let err = check_err!(Opts::try_from(
+            format!("mysql://localhost?tls_mode={value}").as_str()
+        ));
+        check!(
+            err.to_string().contains("Invalid tls_mode"),
+            "{value}: {err}"
+        );
+    }
     Ok(())
 }
 
@@ -160,14 +180,14 @@ fn parse_pool_max_concurrency_param() -> crate::error::Result<()> {
 #[test]
 fn parse_multiple_params() -> crate::error::Result<()> {
     let opts = Opts::try_from(
-        "mysql://root:pass@localhost:3307/mydb?tls_mode=require&compress=true&pool_max_idle_conn=50",
+        "mysql://root:pass@localhost:3307/mydb?tls_mode=pki&compress=true&pool_max_idle_conn=50",
     )?;
     check_eq!(opts.host, "localhost");
     check_eq!(opts.port, 3307);
     check_eq!(opts.user, "root");
     check_eq!(opts.password.as_str(), "pass");
     check_eq!(opts.db.as_deref(), Some("mydb"));
-    check_eq!(opts.tls_mode, TlsMode::Require);
+    check_eq!(opts.tls_mode, TlsMode::Pki);
     check!(opts.compress);
     check_eq!(opts.pool_max_idle_conn, 50);
     Ok(())

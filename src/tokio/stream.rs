@@ -57,6 +57,21 @@ impl Stream {
         Ok(Self::Tls(BufReader::new(Box::new(tls_stream))))
     }
 
+    #[cfg(feature = "tokio-tls")]
+    pub(crate) fn certificate_fingerprint(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::Tls(reader) => {
+                let (_, connection) = reader.get_ref().get_ref();
+                Some(crate::tls::certificate_fingerprint(
+                    connection.peer_certificates()?.first()?,
+                ))
+            }
+            Self::Tcp(_) => None,
+            #[cfg(unix)]
+            Self::Unix(_) => None,
+        }
+    }
+
     pub async fn read_exact(&mut self, buf: &mut [u8]) -> std::io::Result<()> {
         match self {
             Self::Tcp(reader) => reader.read_exact(buf).await.map(|_| ()),

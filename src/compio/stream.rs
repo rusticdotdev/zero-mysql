@@ -35,6 +35,8 @@ pub struct Stream {
     inner: StreamInner,
     read_buf: Vec<u8>,
     read_pos: usize,
+    #[cfg(feature = "compio-tls")]
+    certificate_fingerprint: Option<[u8; 32]>,
 }
 
 impl Stream {
@@ -43,6 +45,8 @@ impl Stream {
             inner: StreamInner::Tcp(stream),
             read_buf: Vec::with_capacity(READ_BUF_CAPACITY),
             read_pos: 0,
+            #[cfg(feature = "compio-tls")]
+            certificate_fingerprint: None,
         }
     }
 
@@ -52,6 +56,8 @@ impl Stream {
             inner: StreamInner::Unix(stream),
             read_buf: Vec::with_capacity(READ_BUF_CAPACITY),
             read_pos: 0,
+            #[cfg(feature = "compio-tls")]
+            certificate_fingerprint: None,
         }
     }
 
@@ -63,12 +69,23 @@ impl Stream {
     ) -> std::io::Result<Self> {
         match self.inner {
             StreamInner::Tcp(tcp_stream) => {
-                let connector = compio::tls::TlsConnector::from(config);
-                let tls_stream = connector.connect(host, tcp_stream).await?;
+                let connector = futures_rustls::TlsConnector::from(config);
+                let tls_stream = connector
+                    .connect(
+                        crate::tls::server_name(host)?,
+                        Box::pin(compio::io::compat::AsyncStream::new(tcp_stream)),
+                    )
+                    .await?;
+                let (_, connection) = tls_stream.get_ref();
+                let certificate_fingerprint = connection
+                    .peer_certificates()
+                    .and_then(|certificates| certificates.first())
+                    .map(crate::tls::certificate_fingerprint);
                 Ok(Self {
-                    inner: StreamInner::Tls(Box::new(tls_stream)),
+                    inner: StreamInner::Tls(Box::new(TlsStream::from(tls_stream))),
                     read_buf: Vec::with_capacity(READ_BUF_CAPACITY),
                     read_pos: 0,
+                    certificate_fingerprint,
                 })
             }
             #[cfg(feature = "compio-tls")]
@@ -82,6 +99,15 @@ impl Stream {
                 "TLS not supported for Unix sockets",
             )),
         }
+    }
+
+    #[cfg(feature = "compio-tls")]
+    pub(crate) fn certificate_fingerprint(&self) -> Option<[u8; 32]> {
+        self.certificate_fingerprint
+    }
+
+    pub(crate) fn is_tcp(&self) -> bool {
+        matches!(self.inner, StreamInner::Tcp(_))
     }
 
     // --- Buffered read internals ---

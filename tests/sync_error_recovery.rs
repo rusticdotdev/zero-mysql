@@ -14,7 +14,7 @@ const FAILS_ON_THIRD_ROW: &str = "WITH RECURSIVE numbers(n) AS \
 
 fn get_conn() -> Result<Conn, Error> {
     let url = env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=disable".to_string());
+        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=insecure".to_string());
     Conn::new(url.as_str())
 }
 

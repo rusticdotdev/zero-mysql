@@ -75,7 +75,7 @@ impl BinaryResultSetHandler for DatetimeTypeCollector {
 
 fn test_url() -> String {
     std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=disable".to_string())
+        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=insecure".to_string())
 }
 
 #[test]
