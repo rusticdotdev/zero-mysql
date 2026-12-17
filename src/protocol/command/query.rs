@@ -176,9 +176,6 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                 // A valid row's first item is NULL (0xFB) or string<lenenc>.
                 // string<lenenc> starts with int<lenenc> which cannot start with 0xFF (ErrPacket header).
                 // Hence, 0xFF always means Err.
-                //
-                // Similarly, string<lenenc> starting with 0xFE means that the length of a string is at least 2^24, which means the packet is of the size 2^24.
-                // The Ok-Packet for EOF cannot be this long, therefore 0xFE with payload.len() determines the payload length.
                 match payload.first() {
                     Some(0xFF) => Err(ErrPayloadBytes(payload))?,
                     Some(0xFE) if payload.len() < 0xFF_FFFF => {
