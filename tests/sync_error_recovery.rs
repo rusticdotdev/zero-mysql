@@ -1,5 +1,4 @@
 use std::env;
-use zero_mysql::Opts;
 use zero_mysql::error::Error;
 use zero_mysql::sync::Conn;
 
@@ -111,10 +110,7 @@ fn killed_connection_returns_connection_broken() -> Result<(), Error> {
         conn.exec_drop(&mut stmt, ()),
         conn.prepare("SELECT 1").map(drop),
         conn.ping(),
-        conn.reset(&Opts {
-            db: Some("test".to_string()),
-            ..Opts::default()
-        }),
+        conn.reset(),
     ];
     for result in broken {
         check!(matches!(result, Err(Error::ConnectionBroken)), "{result:?}");
@@ -154,10 +150,7 @@ fn idle_timeout_is_returned_by_reset() -> Result<(), Error> {
     conn.query_drop("SET SESSION wait_timeout = 1")?;
     std::thread::sleep(std::time::Duration::from_secs(3));
 
-    let error = check_err!(conn.reset(&Opts {
-        db: Some("test".to_string()),
-        ..Opts::default()
-    }));
+    let error = check_err!(conn.reset());
 
     check!(error.is_connection_broken(), "{error:?}");
     check!(conn.is_broken());

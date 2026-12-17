@@ -19,7 +19,7 @@ use crate::protocol::command::query::write_query;
 use crate::protocol::command::utility::DropHandler;
 use crate::protocol::command::utility::FirstHandler;
 use crate::protocol::command::utility::write_ping;
-use crate::protocol::command::utility::{restore_session_sql, write_quit, write_reset_connection};
+use crate::protocol::command::utility::{write_quit, write_reset_connection};
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
 use crate::protocol::response::ErrPayloadBytes;
@@ -44,7 +44,7 @@ pub struct Conn {
     is_broken: bool,
     client_connection_id: u64,
     stmt_cache: StatementCache,
-    state: ConnState,
+    pub(super) state: ConnState,
 }
 
 impl Drop for Conn {
@@ -614,8 +614,23 @@ impl Conn {
     }
 
     /// Reset the connection to its initial state
-    pub fn reset(&mut self, opts: &crate::opts::Opts) -> Result<()> {
-        let restore_sql = restore_session_sql(opts, &self.state)?;
+    ///
+    /// `COM_RESET_CONNECTION` resets the following:
+    /// - active transaction (rolled back)
+    /// - session system variables, including `autocommit` and the character set
+    /// - user variables
+    /// - prepared statements
+    /// - temporary tables
+    /// - table locks
+    /// - locks acquired with `GET_LOCK()`
+    /// - open `HANDLER`s
+    /// - `LAST_INSERT_ID()`
+    ///
+    /// Does not reset:
+    /// - current database (`USE [db]`)
+    /// - role activated with `SET ROLE`
+    /// - connection ID
+    pub fn reset(&mut self) -> Result<()> {
         write_reset_connection(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
@@ -624,7 +639,7 @@ impl Conn {
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.stmt_cache.drain();
-        self.query_drop(&restore_sql)
+        self.query_drop(&format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}"))
     }
 
     /// Execute a closure within a transaction

@@ -55,3 +55,19 @@ async fn init_command_cannot_change_charset() -> Result<(), Error> {
     check!(matches!(error, Error::Unsupported(_)), "{error:?}");
     Ok(())
 }
+
+#[compio::test]
+async fn reset_keeps_the_current_database() -> Result<(), Error> {
+    let mut conn = Conn::new(get_opts()?).await?;
+    conn.query_drop("USE information_schema").await?;
+    conn.reset().await?;
+    let row: Option<(String, String)> = conn
+        .exec_first("SELECT DATABASE(), @@character_set_client", ())
+        .await?;
+    check_eq!(
+        row,
+        Some(("information_schema".to_string(), "utf8mb4".to_string()))
+    );
+    check!(conn.query_drop("SET NAMES latin1").await.is_err());
+    Ok(())
+}

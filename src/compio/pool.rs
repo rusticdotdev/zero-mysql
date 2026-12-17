@@ -10,6 +10,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::{Error, Result};
 use crate::opts::Opts;
+use crate::protocol::command::utility::restore_opts_sql;
 
 use super::Conn;
 
@@ -78,7 +79,9 @@ impl Pool {
         }
         let pool = Rc::clone(self);
         let reset_or_close = async move {
-            let unused = if pool.opts.pool_reset_conn && conn.reset(&pool.opts).await.is_ok() {
+            let unused = if pool.opts.pool_reset_conn
+                && reset_to_opts(&mut conn, &pool.opts).await.is_ok()
+            {
                 pool.push_idle(conn)
             } else {
                 Some(conn)
@@ -101,6 +104,15 @@ impl Pool {
         } else {
             Some(conn)
         }
+    }
+}
+
+async fn reset_to_opts(conn: &mut Conn, opts: &Opts) -> Result<()> {
+    let restore_sql = restore_opts_sql(opts, &conn.state);
+    conn.reset().await?;
+    match restore_sql {
+        Some(sql) => conn.query_drop(&sql).await,
+        None => Ok(()),
     }
 }
 

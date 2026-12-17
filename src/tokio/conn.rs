@@ -22,7 +22,7 @@ use crate::protocol::command::prepared::{
 };
 use crate::protocol::command::query::{Query, write_query};
 use crate::protocol::command::utility::{
-    DropHandler, FirstHandler, restore_session_sql, write_ping, write_quit, write_reset_connection,
+    DropHandler, FirstHandler, write_ping, write_quit, write_reset_connection,
 };
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
@@ -43,7 +43,7 @@ pub struct Conn {
     is_broken: bool,
     client_connection_id: u64,
     stmt_cache: StatementCache,
-    state: ConnState,
+    pub(super) state: ConnState,
 }
 
 impl Conn {
@@ -573,8 +573,7 @@ impl Conn {
     }
 
     /// Reset the connection to its initial state (async)
-    pub async fn reset(&mut self, opts: &crate::opts::Opts) -> Result<()> {
-        let restore_sql = restore_session_sql(opts, &self.state)?;
+    pub async fn reset(&mut self) -> Result<()> {
         write_reset_connection(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
@@ -583,7 +582,8 @@ impl Conn {
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.stmt_cache.drain();
-        self.query_drop(&restore_sql).await
+        self.query_drop(&format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}"))
+            .await
     }
 
     pub async fn close(mut self) -> Result<()> {

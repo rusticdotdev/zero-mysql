@@ -55,3 +55,18 @@ fn init_command_cannot_change_charset() -> Result<(), Error> {
     check!(matches!(error, Error::Unsupported(_)), "{error:?}");
     Ok(())
 }
+
+#[test]
+fn reset_keeps_the_current_database() -> Result<(), Error> {
+    let mut conn = Conn::new(get_opts()?)?;
+    conn.query_drop("USE information_schema")?;
+    conn.reset()?;
+    let row: Option<(String, String)> =
+        conn.exec_first("SELECT DATABASE(), @@character_set_client", ())?;
+    check_eq!(
+        row,
+        Some(("information_schema".to_string(), "utf8mb4".to_string()))
+    );
+    check!(conn.query_drop("SET NAMES latin1").is_err());
+    Ok(())
+}

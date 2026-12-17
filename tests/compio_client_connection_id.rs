@@ -1,5 +1,4 @@
 use std::env;
-use zero_mysql::Opts;
 use zero_mysql::PreparedStatement;
 use zero_mysql::compio::Conn;
 use zero_mysql::error::Error;
@@ -64,11 +63,7 @@ async fn statement_from_another_connection_is_rejected() -> Result<(), Error> {
 async fn statement_from_before_reset_is_rejected() -> Result<(), Error> {
     let mut conn = get_conn().await?;
     let mut stmt = conn.prepare("SELECT ? + 10").await?;
-    conn.reset(&Opts {
-        db: Some("test".to_string()),
-        ..Opts::default()
-    })
-    .await?;
+    conn.reset().await?;
 
     check_rejected(&mut conn, &mut stmt).await?;
 

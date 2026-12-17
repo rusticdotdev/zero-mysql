@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::Result;
 use crate::opts::Opts;
+use crate::protocol::command::utility::restore_opts_sql;
 
 use super::Conn;
 use super::semaphore::{Permit, Semaphore};
@@ -52,7 +53,7 @@ impl Pool {
         if conn.is_broken() {
             return;
         }
-        if self.opts.pool_reset_conn && conn.reset(&self.opts).is_err() {
+        if self.opts.pool_reset_conn && reset_to_opts(&mut conn, &self.opts).is_err() {
             return;
         }
         self.push_idle(conn);
@@ -63,6 +64,15 @@ impl Pool {
         if conns.len() < self.max_idle {
             conns.push(conn);
         }
+    }
+}
+
+fn reset_to_opts(conn: &mut Conn, opts: &Opts) -> Result<()> {
+    let restore_sql = restore_opts_sql(opts, &conn.state);
+    conn.reset()?;
+    match restore_sql {
+        Some(sql) => conn.query_drop(&sql),
+        None => Ok(()),
     }
 }
 
