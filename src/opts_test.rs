@@ -231,7 +231,7 @@ fn parse_ip_address() -> crate::error::Result<()> {
 #[test]
 fn parse_ipv6_address() -> crate::error::Result<()> {
     let opts = Opts::try_from("mysql://[::1]:3306")?;
-    check_eq!(opts.host, "[::1]");
+    check_eq!(opts.host, "::1");
     check_eq!(opts.port, 3306);
     Ok(())
 }

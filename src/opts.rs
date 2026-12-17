@@ -265,7 +265,11 @@ impl TryFrom<&Url> for Opts {
             )));
         }
 
-        let host = url.host_str().unwrap_or_default().to_string();
+        let host = url
+            .host_str()
+            .unwrap_or_default()
+            .trim_matches(['[', ']'])
+            .to_string();
         let port = url.port().unwrap_or(3306);
         let user = percent_decode(url.username())?;
         let password = percent_decode(url.password().unwrap_or_default())?;
