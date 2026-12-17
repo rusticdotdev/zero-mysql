@@ -175,6 +175,14 @@ name = "compio_error_recovery"
 required-features = ["compio"]
 
 [[test]]
+name = "compio_client_connection_id"
+required-features = ["compio"]
+
+[[test]]
+name = "compio_num_params"
+required-features = ["compio"]
+
+[[test]]
 name = "tls"
 required-features = ["sync-tls", "tokio-tls", "compio", "compio-tls"]
 

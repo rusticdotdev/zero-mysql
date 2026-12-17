@@ -15,6 +15,7 @@ pub mod constant;
 pub mod error;
 pub mod handler;
 mod nightly;
+mod object_id;
 mod opts;
 mod prepared;
 pub mod protocol;

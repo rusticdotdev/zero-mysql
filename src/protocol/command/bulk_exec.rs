@@ -20,11 +20,16 @@ bitflags::bitflags! {
 }
 
 pub trait BulkParamsSet {
+    fn num_params(&self) -> Option<usize>;
     fn encode_types(&self, out: &mut Vec<u8>);
     fn encode_rows(self, out: &mut Vec<u8>) -> Result<()>;
 }
 
 impl<P: TypedParams> BulkParamsSet for &[P] {
+    fn num_params(&self) -> Option<usize> {
+        self.first().map(TypedParams::len)
+    }
+
     fn encode_types(&self, out: &mut Vec<u8>) {
         P::encode_types(out);
     }

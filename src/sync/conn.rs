@@ -4,6 +4,7 @@ use crate::buffer_pool::PooledBufferSet;
 use crate::constant::CapabilityFlags;
 use crate::error::{Error, Result};
 use crate::nightly::unlikely;
+use crate::object_id::next_object_id;
 use crate::protocol::command::Action;
 use crate::protocol::command::StateMachine;
 use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, write_bulk_execute};
@@ -37,6 +38,7 @@ pub struct Conn {
     mariadb_capabilities: crate::constant::MariadbCapabilityFlags,
     in_transaction: bool,
     is_broken: bool,
+    client_connection_id: u64,
 }
 
 impl Conn {
@@ -146,6 +148,7 @@ impl Conn {
             mariadb_capabilities,
             in_transaction: false,
             is_broken: false,
+            client_connection_id: next_object_id(),
         };
 
         // Execute init command if specified
@@ -276,7 +279,7 @@ impl Conn {
         };
 
         std::mem::DropGuard::dismiss(guard);
-        let mut stmt = PreparedStatement::new(statement_id);
+        let mut stmt = PreparedStatement::new(statement_id, num_params, self.client_connection_id);
         if let Some(col_defs) = column_definitions {
             stmt.set_column_definitions(col_defs);
         }
@@ -331,6 +334,8 @@ impl Conn {
         P: Params,
         H: BinaryResultSetHandler,
     {
+        stmt.check_client_connection_id(self.client_connection_id)?;
+        stmt.check_num_params(params.len())?;
         write_execute(self.buffer_set.new_write_buffer(), stmt.id(), params)?;
         let cache_metadata = self
             .mariadb_capabilities
@@ -356,6 +361,10 @@ impl Conn {
         I: Params,
         H: BinaryResultSetHandler,
     {
+        stmt.check_client_connection_id(self.client_connection_id)?;
+        if let Some(num_params) = params.num_params() {
+            stmt.check_num_params(num_params)?;
+        }
         if !self.is_mariadb() {
             // Fallback to multiple exec_drop for non-MariaDB servers
             for param in params {
@@ -511,6 +520,7 @@ impl Conn {
         let result = self.drive(&mut query);
         merge_handler_error(result, query.take_handler_error())?;
         self.in_transaction = false;
+        self.client_connection_id = next_object_id();
         Ok(())
     }
 
