@@ -6,6 +6,7 @@
 
 use zero_mysql::Opts;
 use zero_mysql::r#macro::FromRow;
+use zero_mysql::raw::FromRow;
 use zero_mysql::sync::Conn;
 
 include!("common/check.rs");
@@ -293,6 +294,91 @@ fn missing_column() -> Result<(), zero_mysql::error::Error> {
 
     let err = check_err!(result);
     check!(err.to_string().contains("missing column"));
+
+    Ok(())
+}
+
+fn check_duplicate_column<T: for<'buf> FromRow<'buf>>(
+    conn: &mut Conn,
+    sql: &str,
+    column: &str,
+) -> Result<(), zero_mysql::error::Error> {
+    let expected = format!("duplicate column: {column}");
+    let mut stmt = conn.prepare(sql)?;
+
+    let collect_err = check_err!(conn.exec_collect::<T, _>(&mut stmt, ()));
+    check!(
+        collect_err.to_string().contains(&expected),
+        "{sql}: {collect_err}"
+    );
+
+    let first_err = check_err!(conn.exec_first::<T, _>(&mut stmt, ()));
+    check!(
+        first_err.to_string().contains(&expected),
+        "{sql}: {first_err}"
+    );
+
+    let mut seen = 0;
+    let foreach_err = check_err!(conn.exec_foreach(&mut stmt, (), |_: T| {
+        seen += 1;
+        Ok(())
+    }));
+    check!(
+        foreach_err.to_string().contains(&expected),
+        "{sql}: {foreach_err}"
+    );
+    check_eq!(seen, 0);
+
+    Ok(())
+}
+
+#[test]
+fn duplicate_column() -> Result<(), zero_mysql::error::Error> {
+    let mut conn = get_conn()?;
+
+    check_duplicate_column::<StrictUser>(
+        &mut conn,
+        "SELECT 1 AS id, 'a' AS name, 'b' AS name",
+        "name",
+    )?;
+    check_duplicate_column::<PartialUser>(
+        &mut conn,
+        "SELECT 'a' AS name, 1 AS extra, 'b' AS name",
+        "name",
+    )?;
+    for sql in [
+        "SELECT 1 AS id, 'a' AS name, NULL AS email, 'x' AS email",
+        "SELECT 1 AS id, 'a' AS name, 'x' AS email, NULL AS email",
+        "SELECT 1 AS id, 'a' AS name, NULL AS email, NULL AS email",
+    ] {
+        check_duplicate_column::<UserWithOptional>(&mut conn, sql, "email")?;
+    }
+
+    let mut stmt = conn.prepare("SELECT 1 AS id, 'Alice' AS name")?;
+    let users: Vec<StrictUser> = conn.exec_collect(&mut stmt, ())?;
+    check_eq!(
+        users,
+        vec![StrictUser {
+            id: 1,
+            name: "Alice".to_string()
+        }]
+    );
+
+    Ok(())
+}
+
+#[test]
+fn duplicate_unknown_column_skipped() -> Result<(), zero_mysql::error::Error> {
+    let mut conn = get_conn()?;
+
+    let mut stmt = conn.prepare("SELECT 1 AS extra, 'Alice' AS name, 2 AS extra, NULL AS extra")?;
+    let users: Vec<PartialUser> = conn.exec_collect(&mut stmt, ())?;
+    check_eq!(
+        users,
+        vec![PartialUser {
+            name: "Alice".to_string()
+        }]
+    );
 
     Ok(())
 }

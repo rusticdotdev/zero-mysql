@@ -83,6 +83,9 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
     let match_arms = field_names.iter().zip(field_types.iter()).zip(set_flag_names.iter()).zip(field_name_strs.iter()).map(|(((name, ty), flag), name_str)| {
         quote! {
             #name_str => {
+                if #flag {
+                    return Err(::zero_mysql::error::Error::Decode(format!("duplicate column: {}", #name_str)));
+                }
                 let (__val, __rest) = ::zero_mysql::raw::parse_value::<#ty>(&__col.tail, __null_bitmap.is_null(__i), __data)?;
                 #name.write(__val);
                 #flag = true;
