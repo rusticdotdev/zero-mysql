@@ -1,4 +1,4 @@
-use crate::conn_state::TRACK_CONN_STATE;
+use crate::conn_state::{ConnState, TRACK_CONN_STATE};
 use crate::constant::{CapabilityFlags, CommandByte};
 use crate::opts::Opts;
 use crate::protocol::primitive::*;
@@ -26,7 +26,7 @@ pub fn write_reset_connection(out: &mut Vec<u8>) {
     write_int_1(out, CommandByte::ResetConnection as u8);
 }
 
-pub(crate) fn restore_session_sql(opts: &Opts) -> String {
+pub(crate) fn restore_session_sql(opts: &Opts, state: &ConnState) -> String {
     let mut sql = format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}");
     if opts
         .capabilities
@@ -34,7 +34,9 @@ pub(crate) fn restore_session_sql(opts: &Opts) -> String {
     {
         sql.push_str(", sql_mode = CONCAT(@@sql_mode, ',IGNORE_SPACE')");
     }
-    if let Some(db) = &opts.db {
+    if let Some(db) = &opts.db
+        && opts.db != state.db
+    {
         sql.push_str("; USE `");
         sql.push_str(&db.replace('`', "``"));
         sql.push('`');
@@ -53,7 +55,7 @@ mod tests {
     #[test]
     fn restore_session_sql_without_opts() {
         assert_eq!(
-            restore_session_sql(&Opts::default()),
+            restore_session_sql(&Opts::default(), &ConnState::default()),
             format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}")
         );
     }
@@ -67,10 +69,26 @@ mod tests {
             ..Opts::default()
         };
         assert_eq!(
-            restore_session_sql(&opts),
+            restore_session_sql(&opts, &ConnState::default()),
             format!(
                 "SET NAMES utf8mb4, {TRACK_CONN_STATE}, sql_mode = CONCAT(@@sql_mode, ',IGNORE_SPACE'); USE `a``b`; SET @a = 1"
             )
         );
+    }
+
+    #[test]
+    fn restore_session_sql_skips_use_if_db_is_unchanged() {
+        let opts = Opts {
+            db: Some("test".to_string()),
+            ..Opts::default()
+        };
+        let unchanged = ConnState {
+            db: opts.db.clone(),
+        };
+        let changed = ConnState {
+            db: Some("other".to_string()),
+        };
+        assert!(!restore_session_sql(&opts, &unchanged).contains("USE"));
+        assert!(restore_session_sql(&opts, &changed).ends_with("; USE `test`"));
     }
 }

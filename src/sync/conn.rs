@@ -623,7 +623,7 @@ impl Conn {
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.stmt_cache.drain();
-        self.query_drop(&restore_session_sql(opts))
+        self.query_drop(&restore_session_sql(opts, &self.state))
     }
 
     /// Execute a closure within a transaction
