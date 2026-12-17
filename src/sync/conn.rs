@@ -9,8 +9,9 @@ use crate::protocol::command::Action;
 use crate::protocol::command::StateMachine;
 use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, write_bulk_execute};
 use crate::protocol::command::merge_handler_error;
-use crate::protocol::command::prepared::Exec;
+use crate::protocol::command::prepared::write_close_statement;
 use crate::protocol::command::prepared::write_execute;
+use crate::protocol::command::prepared::{CloseStatement, Exec};
 use crate::protocol::command::prepared::{read_prepare_ok, write_prepare};
 use crate::protocol::command::query::Query;
 use crate::protocol::command::query::write_query;
@@ -483,6 +484,12 @@ impl Conn {
     {
         let mut handler = crate::handler::ForEachRefHandler::<Row, F>::new(f);
         self.exec(stmt, params, &mut handler)
+    }
+
+    pub fn close_statement(&mut self, stmt: PreparedStatement) -> Result<()> {
+        stmt.check_client_connection_id(self.client_connection_id)?;
+        write_close_statement(self.buffer_set.new_write_buffer(), stmt.id());
+        self.drive(&mut CloseStatement)
     }
 
     /// Execute a text protocol SQL query

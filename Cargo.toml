@@ -190,6 +190,10 @@ name = "compio_large_text_row"
 required-features = ["compio"]
 
 [[test]]
+name = "compio_close_statement"
+required-features = ["compio"]
+
+[[test]]
 name = "tls"
 required-features = ["sync-tls", "tokio-tls", "compio", "compio-tls"]
 

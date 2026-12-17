@@ -13,7 +13,9 @@ use crate::protocol::command::Action;
 use crate::protocol::command::StateMachine;
 use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, write_bulk_execute};
 use crate::protocol::command::merge_handler_error;
-use crate::protocol::command::prepared::{Exec, read_prepare_ok, write_execute, write_prepare};
+use crate::protocol::command::prepared::{
+    CloseStatement, Exec, read_prepare_ok, write_close_statement, write_execute, write_prepare,
+};
 use crate::protocol::command::query::{Query, write_query};
 use crate::protocol::command::utility::{
     DropHandler, FirstHandler, write_ping, write_reset_connection,
@@ -429,6 +431,12 @@ impl Conn {
     {
         let mut handler = crate::handler::ForEachRefHandler::<Row, F>::new(f);
         self.exec(stmt, params, &mut handler).await
+    }
+
+    pub async fn close_statement(&mut self, stmt: PreparedStatement) -> Result<()> {
+        stmt.check_client_connection_id(self.client_connection_id)?;
+        write_close_statement(self.buffer_set.new_write_buffer(), stmt.id());
+        self.drive(&mut CloseStatement).await
     }
 
     pub async fn query<H>(&mut self, sql: &str, handler: &mut H) -> Result<()>

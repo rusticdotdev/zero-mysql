@@ -357,6 +357,17 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
     }
 }
 
+pub struct CloseStatement;
+
+impl StateMachine for CloseStatement {
+    fn step<'buf>(
+        &mut self,
+        _buffer_set: &'buf mut BufferSet,
+    ) -> Result<crate::protocol::command::Action<'buf>> {
+        Ok(crate::protocol::command::Action::Finished)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
