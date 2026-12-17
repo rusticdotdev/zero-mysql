@@ -2,7 +2,7 @@
 
 A high-performance MySQL client library for Rust.
 
-[API Reference (docs.rs)](https://docs.rs/zero-mysql) | [User Guide](https://rusticdotdev.github.io/zero-mysql/) | [Wire Protocol](https://htmlpreview.github.io/?https://github.com/rusticdotdev/zero-mysql/blob/main/wire-protocol.html)
+[API Reference (docs.rs)](https://docs.rs/zero-mysql) | [User Guide](https://rusticdotdev.github.io/zero-mysql/)
 
 Python binding: [pyro-mysql](https://github.com/rusticdotdev/pyro-mysql/)
 
