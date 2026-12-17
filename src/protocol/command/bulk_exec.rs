@@ -1,13 +1,13 @@
 use crate::PreparedStatement;
 use crate::buffer::BufferSet;
-use crate::constant::CommandByte;
+use crate::constant::{CommandByte, ServerStatusFlags};
 use crate::error::{Error, Result, eyre};
 use crate::protocol::command::ColumnDefinitions;
 use crate::protocol::command::StateMachine;
 use crate::protocol::command::call_handler;
 use crate::protocol::command::prepared::read_binary_row;
 use crate::protocol::primitive::*;
-use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
+use crate::protocol::response::{ErrPayloadBytes, OkPayload, OkPayloadBytes};
 use crate::protocol::r#trait::BinaryResultSetHandler;
 use crate::protocol::r#trait::param::TypedParams;
 
@@ -120,6 +120,8 @@ pub struct BulkExec<'h, 'stmt, H> {
     handler_error: Option<Error>,
     stmt: &'stmt mut PreparedStatement,
     cache_metadata: bool,
+    is_first_result_set: bool,
+    uncached_column_definitions: Option<ColumnDefinitions>,
 }
 
 impl<'h, 'stmt, H: BinaryResultSetHandler> BulkExec<'h, 'stmt, H> {
@@ -134,6 +136,8 @@ impl<'h, 'stmt, H: BinaryResultSetHandler> BulkExec<'h, 'stmt, H> {
             handler_error: None,
             stmt,
             cache_metadata,
+            is_first_result_set: true,
+            uncached_column_definitions: None,
         }
     }
 
@@ -160,11 +164,21 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
 
                 match response {
                     BulkExecuteResponse::Ok(ok_bytes) => {
+                        let ok_payload = OkPayload::try_from(ok_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.no_result_set(ok_bytes)
                         });
-                        self.state = BulkExecState::Finished;
-                        Ok(Action::Finished)
+
+                        if ok_payload
+                            .status_flags
+                            .contains(ServerStatusFlags::SERVER_MORE_RESULTS_EXISTS)
+                        {
+                            self.state = BulkExecState::ReadingFirstPacket;
+                            Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
+                        } else {
+                            self.state = BulkExecState::Finished;
+                            Ok(Action::Finished)
+                        }
                     }
                     BulkExecuteResponse::ResultSet {
                         column_count,
@@ -178,7 +192,11 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                             Ok(Action::ReadColumnMetadata { num_columns })
                         } else {
                             // No metadata from server, use cached definitions
-                            if let Some(cache) = self.stmt.column_definitions() {
+                            if let Some(cache) = self
+                                .stmt
+                                .column_definitions()
+                                .filter(|_| self.is_first_result_set)
+                            {
                                 call_handler(&mut self.handler_error, || {
                                     self.handler.resultset_start(cache)
                                 });
@@ -203,11 +221,15 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                     std::mem::take(&mut buffer_set.column_definition_buffer),
                 )?;
 
-                // Cache the column definitions in the prepared statement
                 call_handler(&mut self.handler_error, || {
                     self.handler.resultset_start(column_defs.definitions())
                 });
-                self.stmt.set_column_definitions(column_defs);
+                if self.is_first_result_set {
+                    // Cache the column definitions in the prepared statement
+                    self.stmt.set_column_definitions(column_defs);
+                } else {
+                    self.uncached_column_definitions = Some(column_defs);
+                }
 
                 // Move to reading rows
                 self.state = BulkExecState::ReadingRows {
@@ -221,7 +243,11 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                 match payload[0] {
                     0x00 => {
                         let row = read_binary_row(payload, *num_columns)?;
-                        let cols = self.stmt.column_definitions().ok_or_else(|| {
+                        let cols = match &self.uncached_column_definitions {
+                            Some(column_defs) => Some(column_defs.definitions()),
+                            None => self.stmt.column_definitions(),
+                        }
+                        .ok_or_else(|| {
                             Error::ProtocolBug(eyre!("no column definitions while reading rows"))
                         })?;
                         call_handler(&mut self.handler_error, || self.handler.row(cols, row));
@@ -229,11 +255,22 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                     }
                     0xFE => {
                         let eof_bytes = OkPayloadBytes(payload);
+                        let ok_payload = OkPayload::try_from(eof_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.resultset_end(eof_bytes)
                         });
-                        self.state = BulkExecState::Finished;
-                        Ok(Action::Finished)
+                        self.is_first_result_set = false;
+
+                        if ok_payload
+                            .status_flags
+                            .contains(ServerStatusFlags::SERVER_MORE_RESULTS_EXISTS)
+                        {
+                            self.state = BulkExecState::ReadingFirstPacket;
+                            Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
+                        } else {
+                            self.state = BulkExecState::Finished;
+                            Ok(Action::Finished)
+                        }
                     }
                     0xFF => Err(ErrPayloadBytes(payload))?,
                     header => Err(Error::ProtocolBug(eyre!(
