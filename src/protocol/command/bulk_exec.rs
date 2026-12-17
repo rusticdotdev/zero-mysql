@@ -1,5 +1,6 @@
 use crate::PreparedStatement;
 use crate::buffer::BufferSet;
+use crate::conn_state::ConnState;
 use crate::constant::{CommandByte, ServerStatusFlags};
 use crate::error::{Error, Result, eyre};
 use crate::protocol::command::ColumnDefinitions;
@@ -150,6 +151,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
     fn step<'buf>(
         &mut self,
         buffer_set: &'buf mut BufferSet,
+        conn_state: &mut ConnState,
     ) -> Result<crate::protocol::command::Action<'buf>> {
         use crate::protocol::command::Action;
         match &mut self.state {
@@ -165,6 +167,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                 match response {
                     BulkExecuteResponse::Ok(ok_bytes) => {
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
+                        conn_state.update(ok_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.no_result_set(ok_bytes)
                         });
@@ -256,6 +259,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                     0xFE => {
                         let eof_bytes = OkPayloadBytes(payload);
                         let ok_payload = OkPayload::try_from(eof_bytes)?;
+                        conn_state.update(eof_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.resultset_end(eof_bytes)
                         });

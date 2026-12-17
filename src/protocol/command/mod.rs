@@ -7,6 +7,7 @@ pub mod text;
 pub mod utility;
 
 use crate::buffer::BufferSet;
+use crate::conn_state::ConnState;
 use crate::error::{Error, Result};
 
 pub use column_definition::ColumnDefinition;
@@ -27,7 +28,11 @@ pub enum Action<'buf> {
 /// Trait for state machines that can be driven by a connection.
 pub trait StateMachine {
     /// Process the packet in the buffer set and return the next action to perform.
-    fn step<'buf>(&mut self, buffer_set: &'buf mut BufferSet) -> Result<Action<'buf>>;
+    fn step<'buf>(
+        &mut self,
+        buffer_set: &'buf mut BufferSet,
+        conn_state: &mut ConnState,
+    ) -> Result<Action<'buf>>;
 }
 
 fn call_handler(handler_error: &mut Option<Error>, call: impl FnOnce() -> Result<()>) {

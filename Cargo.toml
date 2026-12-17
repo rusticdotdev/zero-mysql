@@ -54,6 +54,9 @@ aws-lc-rs = "1"
 pem = "4"
 url = "2"
 percent-encoding = "2"
+quick_cache = { version = "0.8", default-features = false, features = [
+  "custom-hasher",
+] }
 bitflags = "2"
 log = "0.4"
 auto_impl = "1"
@@ -199,6 +202,10 @@ required-features = ["compio"]
 
 [[test]]
 name = "compio_close"
+required-features = ["compio"]
+
+[[test]]
+name = "compio_statement_cache"
 required-features = ["compio"]
 
 [[test]]

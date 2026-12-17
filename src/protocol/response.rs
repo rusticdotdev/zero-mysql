@@ -36,6 +36,22 @@ impl<'a> OkPayloadBytes<'a> {
         let (info, _session_state) = read_string_lenenc(data)?;
         Ok(info)
     }
+
+    pub(crate) fn session_state(&self) -> Result<&'a [u8]> {
+        let (_header, data) = read_int_1(self.0)?;
+        let (_affected_rows, data) = read_int_lenenc(data)?;
+        let (_last_insert_id, data) = read_int_lenenc(data)?;
+        let (status_flags, data) = read_int_2(data)?;
+        if !ServerStatusFlags::from_bits_truncate(status_flags)
+            .contains(ServerStatusFlags::SERVER_SESSION_STATE_CHANGED)
+        {
+            return Ok(&[]);
+        }
+        let (_warnings, data) = read_int_2(data)?;
+        let (_info, data) = read_string_lenenc(data)?;
+        let (session_state, _rest) = read_string_lenenc(data)?;
+        Ok(session_state)
+    }
 }
 
 /// The OK packet parsed from OkPayloadBytes

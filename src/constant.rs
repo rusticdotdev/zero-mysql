@@ -137,7 +137,8 @@ pub const CAPABILITIES_ALWAYS_ENABLED: CapabilityFlags = CapabilityFlags::CLIENT
     .union(CapabilityFlags::CLIENT_SECURE_CONNECTION) // On? Off?
     .union(CapabilityFlags::CLIENT_PLUGIN_AUTH)
     .union(CapabilityFlags::CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA)
-    .union(CapabilityFlags::CLIENT_DEPRECATE_EOF);
+    .union(CapabilityFlags::CLIENT_DEPRECATE_EOF)
+    .union(CapabilityFlags::CLIENT_SESSION_TRACK);
 
 // Capabilities that are configurable by user
 pub const CAPABILITIES_CONFIGURABLE: CapabilityFlags = CapabilityFlags::CLIENT_FOUND_ROWS
@@ -162,8 +163,7 @@ pub const CAPABILITIES_ALWAYS_DISABLED: CapabilityFlags =
         .union(CapabilityFlags::CLIENT_SSL) // set by opts.tls_mode
         .union(CapabilityFlags::CLIENT_SSL_VERIFY_SERVER_CERT)
         .union(CapabilityFlags::CLIENT_REMEMBER_OPTIONS)
-        .union(CapabilityFlags::CLIENT_CONNECT_ATTRS) // TODO
-        .union(CapabilityFlags::CLIENT_SESSION_TRACK); // To support this flag, we need to update the parsing logic
+        .union(CapabilityFlags::CLIENT_CONNECT_ATTRS); // TODO
 
 bitflags::bitflags! {
     /// MariaDB Extension Capability Flags

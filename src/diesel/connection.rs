@@ -88,10 +88,9 @@ impl LoadConnection<DefaultLoadingMode> for Connection {
         Mysql: QueryMetadata<T::SqlType>,
     {
         let sql = self.build_query(&source)?;
-        let mut stmt = self.conn.prepare(&sql).map_err(into_diesel_error)?;
         let mut handler = CollectRawHandler::new();
         self.conn
-            .exec(&mut stmt, (), &mut handler)
+            .exec(sql, (), &mut handler)
             .map_err(into_diesel_error)?;
         let columns: Arc<[_]> = handler.columns.into();
         Ok(Cursor::new(columns, handler.rows))

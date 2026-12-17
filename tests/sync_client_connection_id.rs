@@ -17,12 +17,12 @@ fn get_conn() -> Result<Conn, Error> {
 }
 
 fn check_rejected(conn: &mut Conn, stmt: &mut PreparedStatement) -> Result<(), Error> {
-    let error = check_err!(conn.exec_first::<(i64,), _>(stmt, (1_i64,)));
+    let error = check_err!(conn.exec_first::<(i64,), _>(&mut *stmt, (1_i64,)));
     check!(matches!(error, Error::InvalidUsage(_)), "{error:?}");
 
     for params in [&[(1_i64,)][..], &[]] {
         let bulk_error = check_err!(conn.exec_bulk_insert_or_update(
-            stmt,
+            &mut *stmt,
             params,
             BulkFlags::SEND_TYPES_TO_SERVER,
             &mut DropHandler::default(),

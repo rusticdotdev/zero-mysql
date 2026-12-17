@@ -459,6 +459,11 @@ impl<'a> Handshake<'a> {
                         "TLS requested but not supported by server".to_string(),
                     ));
                 }
+                if !negotiated_caps.contains(CapabilityFlags::CLIENT_SESSION_TRACK) {
+                    return Err(Error::IncompatibleServer(
+                        "server does not support CLIENT_SESSION_TRACK".to_string(),
+                    ));
+                }
                 if self.opts.tls_mode.requires_channel_binding() {
                     if !negotiated_caps.is_mariadb() {
                         return Err(Error::IncompatibleServer(

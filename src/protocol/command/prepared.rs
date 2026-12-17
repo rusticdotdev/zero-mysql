@@ -1,4 +1,5 @@
 use crate::buffer::BufferSet;
+use crate::conn_state::ConnState;
 use crate::constant::CommandByte;
 use crate::error::{Error, Result, eyre};
 use crate::protocol::BinaryRowPayload;
@@ -217,6 +218,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
     fn step<'buf>(
         &mut self,
         buffer_set: &'buf mut BufferSet,
+        conn_state: &mut ConnState,
     ) -> Result<crate::protocol::command::Action<'buf>> {
         use crate::protocol::command::Action;
         match &mut self.state {
@@ -237,6 +239,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         use crate::protocol::response::OkPayload;
 
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
+                        conn_state.update(ok_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.no_result_set(ok_bytes)
                         });
@@ -324,6 +327,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         let eof_bytes = OkPayloadBytes(payload);
                         eof_bytes.assert_eof()?;
                         let ok_payload = OkPayload::try_from(eof_bytes)?;
+                        conn_state.update(eof_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.resultset_end(eof_bytes)
                         });
@@ -363,6 +367,7 @@ impl StateMachine for CloseStatement {
     fn step<'buf>(
         &mut self,
         _buffer_set: &'buf mut BufferSet,
+        _conn_state: &mut ConnState,
     ) -> Result<crate::protocol::command::Action<'buf>> {
         Ok(crate::protocol::command::Action::Finished)
     }

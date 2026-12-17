@@ -158,6 +158,8 @@ pub struct Opts {
     /// Default: `None`
     pub pool_max_concurrency: Option<usize>,
 
+    pub stmt_cache_size: usize,
+
     /// `BufferPool` to reuse byte buffers (`Vec<u8>`).
     ///
     /// Default: `GLOBAL_BUFFER_POOL`
@@ -202,6 +204,7 @@ impl Default for Opts {
             pool_reset_conn: true,
             pool_max_idle_conn: 100,
             pool_max_concurrency: None,
+            stmt_cache_size: 100,
             buffer_pool: Arc::clone(&GLOBAL_BUFFER_POOL),
         }
     }
@@ -339,6 +342,7 @@ impl TryFrom<&Url> for Opts {
                 "init_command" => opts.init_command = Some(value.into_owned()),
                 "pool_reset_conn" => opts.pool_reset_conn = parse_bool(&key, &value)?,
                 "pool_max_idle_conn" => opts.pool_max_idle_conn = parse_usize(&key, &value)?,
+                "stmt_cache_size" => opts.stmt_cache_size = parse_usize(&key, &value)?,
                 "pool_max_concurrency" => {
                     opts.pool_max_concurrency = Some(parse_usize(&key, &value)?)
                 }

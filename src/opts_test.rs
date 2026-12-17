@@ -335,3 +335,14 @@ fn password_fn_debug_shows_presence_only() -> crate::error::Result<()> {
     check!(!with_fn.contains("secret"), "{with_fn}");
     Ok(())
 }
+
+#[test]
+fn stmt_cache_size() -> crate::error::Result<()> {
+    check_eq!(Opts::try_from("mysql://localhost")?.stmt_cache_size, 100);
+    check_eq!(
+        Opts::try_from("mysql://localhost?stmt_cache_size=0")?.stmt_cache_size,
+        0
+    );
+    check!(Opts::try_from("mysql://localhost?stmt_cache_size=x").is_err());
+    Ok(())
+}

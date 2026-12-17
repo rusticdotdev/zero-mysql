@@ -111,3 +111,36 @@ fn transaction() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[test]
+fn load_does_not_accumulate_statements() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(QueryableByName)]
+    struct Status {
+        #[diesel(sql_type = Text, column_name = "Value")]
+        value: String,
+    }
+
+    fn count(conn: &mut zero_mysql::diesel::Connection, name: &str) -> QueryResult<i64> {
+        let rows: Vec<Status> =
+            sql_query(format!("SHOW SESSION STATUS LIKE '{name}'")).load(conn)?;
+        Ok(rows
+            .first()
+            .and_then(|row| row.value.parse().ok())
+            .unwrap_or_default())
+    }
+
+    #[derive(QueryableByName)]
+    struct One {
+        #[diesel(sql_type = Integer)]
+        one: i32,
+    }
+
+    let mut conn = establish_connection()?;
+    for _ in 0..500 {
+        let rows: Vec<One> = sql_query("SELECT CAST(1 AS SIGNED) AS one").load(&mut conn)?;
+        check_eq!(rows.len(), 1);
+        check_eq!(rows[0].one, 1);
+    }
+    check_eq!(count(&mut conn, "Com_stmt_prepare")?, 2);
+    Ok(())
+}

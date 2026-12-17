@@ -1,6 +1,7 @@
 use crate::PreparedStatement;
 use crate::buffer::BufferSet;
 use crate::buffer_pool::PooledBufferSet;
+use crate::conn_state::{ConnState, TRACK_CONN_STATE};
 use crate::constant::CapabilityFlags;
 use crate::error::{Error, Result};
 use crate::nightly::unlikely;
@@ -23,6 +24,8 @@ use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
 use crate::protocol::response::ErrPayloadBytes;
 use crate::protocol::r#trait::{BinaryResultSetHandler, TextResultSetHandler, param::Params};
+use crate::statement::{IntoStatement, Statement};
+use crate::statement_cache::{StatementCache, StatementKey};
 use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
@@ -40,6 +43,8 @@ pub struct Conn {
     in_transaction: bool,
     is_broken: bool,
     client_connection_id: u64,
+    stmt_cache: StatementCache,
+    state: ConnState,
 }
 
 impl Drop for Conn {
@@ -162,12 +167,19 @@ impl Conn {
             in_transaction: false,
             is_broken: false,
             client_connection_id: next_object_id(),
+            stmt_cache: StatementCache::new(opts.stmt_cache_size),
+            state: ConnState {
+                db: opts.db.clone(),
+            },
         };
 
+        let mut init_sql = format!("SET {TRACK_CONN_STATE}");
         // Execute init command if specified
         if let Some(init_command) = &opts.init_command {
-            conn.query_drop(init_command)?;
+            init_sql.push_str("; ");
+            init_sql.push_str(init_command);
         }
+        conn.query_drop(&init_sql)?;
 
         Ok(conn)
     }
@@ -305,7 +317,7 @@ impl Conn {
         let conn: &mut Self = &mut guard;
         conn.write_payload()?;
         loop {
-            let action = match state_machine.step(&mut conn.buffer_set) {
+            let action = match state_machine.step(&mut conn.buffer_set, &mut conn.state) {
                 Ok(action) => action,
                 Err(error) => {
                     if !error.is_connection_broken() {
@@ -337,9 +349,9 @@ impl Conn {
     /// Executes a prepared statement with parameters.
     ///
     /// This is the most general version of exec_*() methods.
-    pub fn exec<'conn, P, H>(
-        &'conn mut self,
-        stmt: &'conn mut PreparedStatement,
+    pub fn exec<P, H>(
+        &mut self,
+        statement: impl IntoStatement,
         params: P,
         handler: &mut H,
     ) -> Result<()>
@@ -347,7 +359,38 @@ impl Conn {
         P: Params,
         H: BinaryResultSetHandler,
     {
-        stmt.check_client_connection_id(self.client_connection_id)?;
+        match statement.into_statement() {
+            Statement::Prepared(stmt) => {
+                stmt.check_client_connection_id(self.client_connection_id)?;
+                self.exec_prepared(stmt, params, handler)
+            }
+            Statement::Sql(sql) => {
+                if let Some((index, mut stmt)) =
+                    self.stmt_cache.take(self.state.db.as_deref(), &sql)
+                {
+                    let result = self.exec_prepared(&mut stmt, params, handler);
+                    self.stmt_cache.put_back(index, stmt);
+                    return result;
+                }
+                let key = (self.state.db.clone(), sql.into_owned());
+                let mut stmt = self.prepare(&key.1)?;
+                let result = self.exec_prepared(&mut stmt, params, handler);
+                self.cache_statement(key, stmt);
+                result
+            }
+        }
+    }
+
+    fn exec_prepared<P, H>(
+        &mut self,
+        stmt: &mut PreparedStatement,
+        params: P,
+        handler: &mut H,
+    ) -> Result<()>
+    where
+        P: Params,
+        H: BinaryResultSetHandler,
+    {
         stmt.check_num_params(params.len())?;
         write_execute(self.buffer_set.new_write_buffer(), stmt.id(), params)?;
         let cache_metadata = self
@@ -364,6 +407,40 @@ impl Conn {
     /// On Oracle MySQL, this falls back to multiple `exec()` calls.
     pub fn exec_bulk_insert_or_update<P, I, H>(
         &mut self,
+        statement: impl IntoStatement,
+        params: P,
+        flags: BulkFlags,
+        handler: &mut H,
+    ) -> Result<()>
+    where
+        P: BulkParamsSet + IntoIterator<Item = I>,
+        I: Params,
+        H: BinaryResultSetHandler,
+    {
+        match statement.into_statement() {
+            Statement::Prepared(stmt) => {
+                stmt.check_client_connection_id(self.client_connection_id)?;
+                self.exec_bulk_prepared(stmt, params, flags, handler)
+            }
+            Statement::Sql(sql) => {
+                if let Some((index, mut stmt)) =
+                    self.stmt_cache.take(self.state.db.as_deref(), &sql)
+                {
+                    let result = self.exec_bulk_prepared(&mut stmt, params, flags, handler);
+                    self.stmt_cache.put_back(index, stmt);
+                    return result;
+                }
+                let key = (self.state.db.clone(), sql.into_owned());
+                let mut stmt = self.prepare(&key.1)?;
+                let result = self.exec_bulk_prepared(&mut stmt, params, flags, handler);
+                self.cache_statement(key, stmt);
+                result
+            }
+        }
+    }
+
+    fn exec_bulk_prepared<P, I, H>(
+        &mut self,
         stmt: &mut PreparedStatement,
         params: P,
         flags: BulkFlags,
@@ -374,14 +451,13 @@ impl Conn {
         I: Params,
         H: BinaryResultSetHandler,
     {
-        stmt.check_client_connection_id(self.client_connection_id)?;
         if let Some(num_params) = params.num_params() {
             stmt.check_num_params(num_params)?;
         }
         if !self.is_mariadb() {
             // Fallback to multiple exec_drop for non-MariaDB servers
             for param in params {
-                self.exec(stmt, param, &mut DropHandler::default())?;
+                self.exec_prepared(stmt, param, &mut DropHandler::default())?;
             }
             Ok(())
         } else {
@@ -399,7 +475,7 @@ impl Conn {
     /// Execute a prepared statement and return only the first row, dropping the rest.
     pub fn exec_first<Row, P>(
         &mut self,
-        stmt: &mut PreparedStatement,
+        statement: impl IntoStatement,
         params: P,
     ) -> Result<Option<Row>>
     where
@@ -407,22 +483,22 @@ impl Conn {
         P: Params,
     {
         let mut handler = FirstHandler::<Row>::default();
-        self.exec(stmt, params, &mut handler)?;
+        self.exec(statement, params, &mut handler)?;
         Ok(handler.take())
     }
 
     /// Execute a prepared statement and discard all results
-    pub fn exec_drop<P>(&mut self, stmt: &mut PreparedStatement, params: P) -> Result<()>
+    pub fn exec_drop<P>(&mut self, statement: impl IntoStatement, params: P) -> Result<()>
     where
         P: Params,
     {
-        self.exec(stmt, params, &mut DropHandler::default())
+        self.exec(statement, params, &mut DropHandler::default())
     }
 
     /// Execute a prepared statement and collect all rows into a Vec.
     pub fn exec_collect<Row, P>(
         &mut self,
-        stmt: &mut PreparedStatement,
+        statement: impl IntoStatement,
         params: P,
     ) -> Result<Vec<Row>>
     where
@@ -430,7 +506,7 @@ impl Conn {
         P: Params,
     {
         let mut handler = crate::handler::CollectHandler::<Row>::default();
-        self.exec(stmt, params, &mut handler)?;
+        self.exec(statement, params, &mut handler)?;
         Ok(handler.into_rows())
     }
 
@@ -439,7 +515,7 @@ impl Conn {
     /// The closure can return an error to stop iteration early.
     pub fn exec_foreach<Row, P, F>(
         &mut self,
-        stmt: &mut PreparedStatement,
+        statement: impl IntoStatement,
         params: P,
         f: F,
     ) -> Result<()>
@@ -449,7 +525,7 @@ impl Conn {
         F: FnMut(Row) -> Result<()>,
     {
         let mut handler = crate::handler::ForEachHandler::<Row, F>::new(f);
-        self.exec(stmt, params, &mut handler)
+        self.exec(statement, params, &mut handler)
     }
 
     /// Execute a prepared statement and call a closure for each row using zero-copy decoding.
@@ -485,7 +561,7 @@ impl Conn {
     /// ```
     pub fn exec_foreach_ref<Row, P, F>(
         &mut self,
-        stmt: &mut PreparedStatement,
+        statement: impl IntoStatement,
         params: P,
         f: F,
     ) -> Result<()>
@@ -495,13 +571,19 @@ impl Conn {
         F: for<'buf> FnMut(&'buf Row) -> Result<()>,
     {
         let mut handler = crate::handler::ForEachRefHandler::<Row, F>::new(f);
-        self.exec(stmt, params, &mut handler)
+        self.exec(statement, params, &mut handler)
     }
 
     pub fn close_statement(&mut self, stmt: PreparedStatement) -> Result<()> {
         stmt.check_client_connection_id(self.client_connection_id)?;
         write_close_statement(self.buffer_set.new_write_buffer(), stmt.id());
         self.drive(&mut CloseStatement)
+    }
+
+    fn cache_statement(&mut self, key: StatementKey, stmt: PreparedStatement) {
+        for evicted in self.stmt_cache.insert(key, stmt) {
+            let _ = self.close_statement(evicted);
+        }
     }
 
     /// Execute a text protocol SQL query
@@ -540,6 +622,7 @@ impl Conn {
         merge_handler_error(result, query.take_handler_error())?;
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
+        self.stmt_cache.drain();
         self.query_drop(&restore_session_sql(opts))
     }
 

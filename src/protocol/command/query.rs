@@ -1,4 +1,5 @@
 use crate::buffer::BufferSet;
+use crate::conn_state::ConnState;
 use crate::constant::CommandByte;
 use crate::error::{Error, Result, eyre};
 use crate::protocol::TextRowPayload;
@@ -106,6 +107,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
     fn step<'buf>(
         &mut self,
         buffer_set: &'buf mut BufferSet,
+        conn_state: &mut ConnState,
     ) -> Result<crate::protocol::command::Action<'buf>> {
         use crate::protocol::command::Action;
         match &mut self.state {
@@ -126,6 +128,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                         use crate::protocol::response::OkPayload;
 
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
+                        conn_state.update(ok_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.no_result_set(ok_bytes)
                         });
@@ -185,6 +188,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
 
                         let ok_bytes = OkPayloadBytes(payload);
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
+                        conn_state.update(ok_bytes)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.resultset_end(ok_bytes)
                         });

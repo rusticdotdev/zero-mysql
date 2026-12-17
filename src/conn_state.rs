@@ -1,0 +1,63 @@
+use crate::error::{Error, Result, eyre};
+use crate::protocol::primitive::{read_int_1, read_string_lenenc};
+use crate::protocol::response::OkPayloadBytes;
+
+pub(crate) const TRACK_CONN_STATE: &str = "session_track_schema = ON";
+
+const SESSION_TRACK_SCHEMA: u8 = 1;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConnState {
+    pub(crate) db: Option<String>,
+}
+
+impl ConnState {
+    pub(crate) fn update(&mut self, ok_bytes: OkPayloadBytes<'_>) -> Result<()> {
+        let mut blocks = ok_bytes.session_state()?;
+        while !blocks.is_empty() {
+            let (block_type, rest) = read_int_1(blocks)?;
+            let (data, rest) = read_string_lenenc(rest)?;
+            blocks = rest;
+            if block_type == SESSION_TRACK_SCHEMA {
+                let (db, _rest) = read_string_lenenc(data)?;
+                self.db = Some(to_str(db)?.to_string()).filter(|name| !name.is_empty());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn to_str(bytes: &[u8]) -> Result<&str> {
+    simdutf8::basic::from_utf8(bytes)
+        .map_err(|e| Error::ProtocolBug(eyre!("session state is not valid UTF-8: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_macros::check_eq;
+
+    fn update(conn_state: &mut ConnState, session_state: &[u8]) -> Result<()> {
+        let mut payload = b"\x00\x00\x00\x02\x40\x00\x00\x00".to_vec();
+        payload.push(session_state.len() as u8);
+        payload.extend_from_slice(session_state);
+        conn_state.update(OkPayloadBytes(&payload))
+    }
+
+    #[test]
+    fn db_follows_the_server() -> Result<()> {
+        let mut conn_state = ConnState::default();
+        update(&mut conn_state, b"\x01\x05\x04test")?;
+        check_eq!(conn_state.db.as_deref(), Some("test"));
+        update(
+            &mut conn_state,
+            b"\x00\x0f\x0aautocommit\x03OFF\x01\x03\x02a1",
+        )?;
+        check_eq!(conn_state.db.as_deref(), Some("a1"));
+        conn_state.update(OkPayloadBytes(b"\x00\x00\x00\x02\x00\x00\x00"))?;
+        check_eq!(conn_state.db.as_deref(), Some("a1"));
+        update(&mut conn_state, b"\x01\x01\x00")?;
+        check_eq!(conn_state.db, None);
+        Ok(())
+    }
+}

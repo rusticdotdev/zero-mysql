@@ -1,3 +1,4 @@
+use crate::conn_state::TRACK_CONN_STATE;
 use crate::constant::{CapabilityFlags, CommandByte};
 use crate::opts::Opts;
 use crate::protocol::primitive::*;
@@ -26,7 +27,7 @@ pub fn write_reset_connection(out: &mut Vec<u8>) {
 }
 
 pub(crate) fn restore_session_sql(opts: &Opts) -> String {
-    let mut sql = String::from("SET NAMES utf8mb4");
+    let mut sql = format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}");
     if opts
         .capabilities
         .contains(CapabilityFlags::CLIENT_IGNORE_SPACE)
@@ -51,7 +52,10 @@ mod tests {
 
     #[test]
     fn restore_session_sql_without_opts() {
-        assert_eq!(restore_session_sql(&Opts::default()), "SET NAMES utf8mb4");
+        assert_eq!(
+            restore_session_sql(&Opts::default()),
+            format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}")
+        );
     }
 
     #[test]
@@ -64,7 +68,9 @@ mod tests {
         };
         assert_eq!(
             restore_session_sql(&opts),
-            "SET NAMES utf8mb4, sql_mode = CONCAT(@@sql_mode, ',IGNORE_SPACE'); USE `a``b`; SET @a = 1"
+            format!(
+                "SET NAMES utf8mb4, {TRACK_CONN_STATE}, sql_mode = CONCAT(@@sql_mode, ',IGNORE_SPACE'); USE `a``b`; SET @a = 1"
+            )
         );
     }
 }
