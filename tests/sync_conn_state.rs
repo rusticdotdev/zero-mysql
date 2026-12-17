@@ -1,0 +1,57 @@
+use std::env;
+use zero_mysql::Opts;
+use zero_mysql::error::Error;
+use zero_mysql::sync::Conn;
+
+include!("common/check.rs");
+include!("common/check_eq.rs");
+include!("common/check_err.rs");
+
+fn get_opts() -> Result<Opts, Error> {
+    let url = env::var("DATABASE_URL")
+        .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=insecure".to_string());
+    Opts::try_from(url.as_str())
+}
+
+#[test]
+fn unsupported_session_variables_are_rejected() -> Result<(), Error> {
+    for sql in [
+        "SET NAMES latin1",
+        "SET NAMES utf8mb3",
+        "SET NAMES latin1; SELECT 1",
+        "SET character_set_client = latin1",
+        "SET character_set_connection = latin1",
+        "SET character_set_results = NULL",
+        "SET session_track_schema = OFF",
+    ] {
+        let mut conn = Conn::new(get_opts()?)?;
+        let error = check_err!(conn.query_drop(sql));
+        check!(matches!(error, Error::Unsupported(_)), "{sql}: {error:?}");
+        check!(conn.is_broken(), "{sql}");
+    }
+    Ok(())
+}
+
+#[test]
+fn supported_session_variables_are_accepted() -> Result<(), Error> {
+    let mut conn = Conn::new(get_opts()?)?;
+    for sql in [
+        "SET NAMES utf8mb4",
+        "SET NAMES utf8mb4 COLLATE utf8mb4_bin",
+        "SET time_zone = '+09:00', sql_mode = 'ANSI_QUOTES'",
+        "SET autocommit = 0",
+    ] {
+        conn.query_drop(sql)?;
+    }
+    check_eq!(conn.exec_first("SELECT 1", ())?, Some((1_i64,)));
+    Ok(())
+}
+
+#[test]
+fn init_command_cannot_change_charset() -> Result<(), Error> {
+    let mut opts = get_opts()?;
+    opts.init_command = Some("SET NAMES latin1".to_string());
+    let error = check_err!(Conn::new(opts));
+    check!(matches!(error, Error::Unsupported(_)), "{error:?}");
+    Ok(())
+}

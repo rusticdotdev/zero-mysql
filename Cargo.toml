@@ -209,6 +209,10 @@ name = "compio_statement_cache"
 required-features = ["compio"]
 
 [[test]]
+name = "compio_conn_state"
+required-features = ["compio"]
+
+[[test]]
 name = "tls"
 required-features = ["sync-tls", "tokio-tls", "compio", "compio-tls"]
 
