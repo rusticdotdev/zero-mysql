@@ -40,6 +40,7 @@ pub struct Conn {
     in_transaction: bool,
     is_broken: bool,
     client_connection_id: u64,
+    init_command: Option<String>,
 }
 
 impl Conn {
@@ -150,6 +151,7 @@ impl Conn {
             in_transaction: false,
             is_broken: false,
             client_connection_id: next_object_id(),
+            init_command: opts.init_command.clone(),
         };
 
         // Execute init command if specified
@@ -528,6 +530,13 @@ impl Conn {
         merge_handler_error(result, query.take_handler_error())?;
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
+        if self.is_mysql() {
+            // Unlike MySQL, MariaDB restores the handshake charset on reset.
+            self.query_drop("SET NAMES utf8mb4")?;
+        }
+        if let Some(init_command) = self.init_command.clone() {
+            self.query_drop(&init_command)?;
+        }
         Ok(())
     }
 

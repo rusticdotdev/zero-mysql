@@ -270,3 +270,39 @@ async fn pool_zero_max_idle_conn_keeps_no_connection() -> Result<(), Box<dyn std
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn pool_reset_conn_restores_charset_and_init_command()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut opts = Opts::try_from(test_url().as_str())?;
+    opts.pool_max_idle_conn = 1;
+    opts.pool_max_concurrency = Some(1);
+    opts.pool_reset_conn = true;
+    opts.init_command = Some("SET @init_test = 'init'".to_string());
+    let pool = Arc::new(Pool::new(opts)?);
+
+    let mut first = pool.get().await?;
+    let first_id = first.connection_id();
+    first
+        .query_drop("SET NAMES latin1, @init_test = 'changed'")
+        .await?;
+    drop(first);
+
+    let mut second = pool.get().await?;
+    check_eq!(second.connection_id(), first_id);
+    let mut stmt = second
+        .prepare(
+            "SELECT @init_test, @@character_set_client, @@character_set_connection, @@character_set_results",
+        ).await?;
+    let row: Option<(String, String, String, String)> = second.exec_first(&mut stmt, ()).await?;
+    check_eq!(
+        row,
+        Some((
+            "init".to_string(),
+            "utf8mb4".to_string(),
+            "utf8mb4".to_string(),
+            "utf8mb4".to_string(),
+        ))
+    );
+    Ok(())
+}
