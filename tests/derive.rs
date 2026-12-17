@@ -62,6 +62,17 @@ struct FloatTypes {
 }
 
 #[derive(Debug, PartialEq, FromRow)]
+struct RawIdentifier {
+    r#type: String,
+}
+
+#[derive(Debug, PartialEq, FromRow)]
+struct SetSuffixedField {
+    a: i64,
+    a_set: i64,
+}
+
+#[derive(Debug, PartialEq, FromRow)]
 struct PartialUser {
     name: String,
 }
@@ -282,6 +293,33 @@ fn missing_column() -> Result<(), zero_mysql::error::Error> {
 
     let err = check_err!(result);
     check!(err.to_string().contains("missing column"));
+
+    Ok(())
+}
+
+#[test]
+fn raw_identifier_field() -> Result<(), zero_mysql::error::Error> {
+    let mut conn = get_conn()?;
+
+    let mut stmt = conn.prepare("SELECT 'admin' AS `type`")?;
+    let row: Option<RawIdentifier> = conn.exec_first(&mut stmt, ())?;
+    check_eq!(
+        row,
+        Some(RawIdentifier {
+            r#type: "admin".to_string()
+        })
+    );
+
+    Ok(())
+}
+
+#[test]
+fn field_named_like_another_field_with_set_suffix() -> Result<(), zero_mysql::error::Error> {
+    let mut conn = get_conn()?;
+
+    let mut stmt = conn.prepare("SELECT 1 AS a, 2 AS a_set")?;
+    let row: Option<SetSuffixedField> = conn.exec_first(&mut stmt, ())?;
+    check_eq!(row, Some(SetSuffixedField { a: 1, a_set: 2 }));
 
     Ok(())
 }

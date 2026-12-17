@@ -1,6 +1,6 @@
 use proc_macro::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::{Data, DeriveInput, Fields, Meta, parse_macro_input, spanned::Spanned};
+use syn::{Data, DeriveInput, Fields, Meta, ext::IdentExt, parse_macro_input, spanned::Spanned};
 
 /// Derive macro for `FromRow` trait.
 ///
@@ -58,7 +58,7 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
 
     let field_names: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
     let field_types: Vec<_> = fields.iter().map(|f| &f.ty).collect();
-    let field_name_strs: Vec<_> = field_names.iter().map(|n| n.to_string()).collect();
+    let field_name_strs: Vec<_> = field_names.iter().map(|n| n.unraw().to_string()).collect();
 
     // Generate MaybeUninit declarations
     let uninit_decls = field_names
@@ -71,9 +71,8 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
         });
 
     // Generate set flags
-    let set_flag_names: Vec<_> = field_names
-        .iter()
-        .map(|n| syn::Ident::new(&format!("{}_set", n), n.span()))
+    let set_flag_names: Vec<_> = (0..field_names.len())
+        .map(|index| syn::Ident::new(&format!("__set_{index}"), proc_macro2::Span::mixed_site()))
         .collect();
 
     let set_flag_decls = set_flag_names.iter().map(|flag| {
