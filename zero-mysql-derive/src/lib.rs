@@ -60,39 +60,32 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
     let field_types: Vec<_> = fields.iter().map(|f| &f.ty).collect();
     let field_name_strs: Vec<_> = field_names.iter().map(|n| n.unraw().to_string()).collect();
 
-    // Generate MaybeUninit declarations
-    let uninit_decls = field_names
+    let option_decls = field_names
         .iter()
         .zip(field_types.iter())
         .map(|(name, ty)| {
             quote! {
-                let mut #name: ::core::mem::MaybeUninit<#ty> = ::core::mem::MaybeUninit::uninit();
+                let mut #name: ::core::option::Option<#ty> = ::core::option::Option::None;
             }
         });
 
-    // Generate set flags
-    let set_flag_names: Vec<_> = (0..field_names.len())
-        .map(|index| syn::Ident::new(&format!("__set_{index}"), proc_macro2::Span::mixed_site()))
-        .collect();
-
-    let set_flag_decls = set_flag_names.iter().map(|flag| {
-        quote! { let mut #flag = false; }
-    });
-
     // Generate match arms
-    let match_arms = field_names.iter().zip(field_types.iter()).zip(set_flag_names.iter()).zip(field_name_strs.iter()).map(|(((name, ty), flag), name_str)| {
-        quote! {
-            #name_str => {
-                if #flag {
-                    return Err(::zero_mysql::error::Error::Decode(format!("duplicate column: {}", #name_str)));
+    let match_arms = field_names
+        .iter()
+        .zip(field_types.iter())
+        .zip(field_name_strs.iter())
+        .map(|((name, ty), name_str)| {
+            quote! {
+                #name_str => {
+                    if #name.is_some() {
+                        return Err(::zero_mysql::error::Error::Decode(format!("duplicate column: {}", #name_str)));
+                    }
+                    let (__val, __rest) = ::zero_mysql::raw::parse_value::<#ty>(&__col.tail, __null_bitmap.is_null(__i), __data)?;
+                    #name = ::core::option::Option::Some(__val);
+                    __data = __rest;
                 }
-                let (__val, __rest) = ::zero_mysql::raw::parse_value::<#ty>(&__col.tail, __null_bitmap.is_null(__i), __data)?;
-                #name.write(__val);
-                #flag = true;
-                __data = __rest;
             }
-        }
-    });
+        });
 
     // Generate fallback arm based on strict mode
     let fallback_arm = if strict {
@@ -111,25 +104,15 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
         }
     };
 
-    // Generate initialization checks
-    let init_checks = field_names
+    // Generate struct construction
+    let field_inits = field_names
         .iter()
-        .zip(set_flag_names.iter())
         .zip(field_name_strs.iter())
-        .map(|((_name, flag), name_str)| {
+        .map(|(name, name_str)| {
             quote! {
-                if !#flag {
-                    return Err(::zero_mysql::error::Error::Decode(format!("missing column: {}", #name_str)));
-                }
+                #name: #name.ok_or_else(|| ::zero_mysql::error::Error::Decode(format!("missing column: {}", #name_str)))?
             }
         });
-
-    // Generate struct construction
-    let field_inits = field_names.iter().map(|name| {
-        quote! {
-            #name: unsafe { #name.assume_init() }
-        }
-    });
 
     let expanded = quote! {
         impl #impl_generics ::zero_mysql::raw::FromRow<'_> for #name #ty_generics #where_clause {
@@ -137,8 +120,7 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
                 __cols: &[::zero_mysql::protocol::command::ColumnDefinition<'_>],
                 __row: ::zero_mysql::protocol::BinaryRowPayload<'_>,
             ) -> ::zero_mysql::error::Result<Self> {
-                #(#uninit_decls)*
-                #(#set_flag_decls)*
+                #(#option_decls)*
 
                 let mut __data = __row.values();
                 let __null_bitmap = __row.null_bitmap();
@@ -150,8 +132,6 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
                         #fallback_arm
                     }
                 }
-
-                #(#init_checks)*
 
                 Ok(Self {
                     #(#field_inits),*

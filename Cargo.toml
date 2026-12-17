@@ -167,6 +167,10 @@ name = "derive"
 required-features = ["derive"]
 
 [[test]]
+name = "derive_drop"
+required-features = ["derive"]
+
+[[test]]
 name = "compio_transaction"
 required-features = ["compio"]
 
