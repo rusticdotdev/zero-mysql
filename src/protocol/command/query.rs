@@ -8,8 +8,6 @@ use crate::protocol::command::call_handler;
 use crate::protocol::primitive::*;
 use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
 
-const MAX_PAYLOAD_LENGTH: usize = (1 << 24) - 4;
-
 /// Write COM_QUERY command
 pub fn write_query(out: &mut Vec<u8>, sql: &str) {
     write_int_1(out, CommandByte::Query as u8);
@@ -180,7 +178,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                 // The Ok-Packet for EOF cannot be this long, therefore 0xFE with payload.len() determines the payload length.
                 match payload.first() {
                     Some(0xFF) => Err(ErrPayloadBytes(payload))?,
-                    Some(0xFE) if payload.len() != MAX_PAYLOAD_LENGTH => {
+                    Some(0xFE) if payload.len() < 0xFF_FFFF => {
                         // Parse OK packet to check status flags
                         use crate::constant::ServerStatusFlags;
                         use crate::protocol::response::OkPayload;
