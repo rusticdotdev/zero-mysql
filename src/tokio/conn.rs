@@ -386,13 +386,8 @@ impl Conn {
         Row: for<'buf> crate::raw::FromRow<'buf>,
         P: Params,
     {
-        write_execute(self.buffer_set.new_write_buffer(), stmt.id(), params)?;
         let mut handler = FirstHandler::<Row>::default();
-        let cache_metadata = self
-            .mariadb_capabilities
-            .contains(crate::constant::MariadbCapabilityFlags::MARIADB_CLIENT_CACHE_METADATA);
-        let mut exec = Exec::new(&mut handler, stmt, cache_metadata);
-        self.drive(&mut exec).await?;
+        self.exec(stmt, params, &mut handler).await?;
         Ok(handler.take())
     }
 

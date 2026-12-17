@@ -38,6 +38,17 @@ async fn decode_error_keeps_connection_usable() -> Result<(), Error> {
 }
 
 #[compio::test]
+async fn exec_first_decode_error_keeps_connection_usable() -> Result<(), Error> {
+    let mut conn = get_conn().await?;
+    let mut stmt = conn.prepare(FIVE_ROWS).await?;
+
+    let error = check_err!(conn.exec_first::<(String,), _>(&mut stmt, ()).await);
+
+    check!(matches!(error, Error::Decode(_)), "{error:?}");
+    check_usable(&mut conn).await
+}
+
+#[compio::test]
 async fn closure_error_stops_calling_and_keeps_connection_usable() -> Result<(), Error> {
     let mut conn = get_conn().await?;
     let mut stmt = conn.prepare(FIVE_ROWS).await?;

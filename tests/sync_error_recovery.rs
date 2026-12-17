@@ -38,6 +38,17 @@ fn decode_error_keeps_connection_usable() -> Result<(), Error> {
 }
 
 #[test]
+fn exec_first_decode_error_keeps_connection_usable() -> Result<(), Error> {
+    let mut conn = get_conn()?;
+    let mut stmt = conn.prepare(FIVE_ROWS)?;
+
+    let error = check_err!(conn.exec_first::<(String,), _>(&mut stmt, ()));
+
+    check!(matches!(error, Error::Decode(_)), "{error:?}");
+    check_usable(&mut conn)
+}
+
+#[test]
 fn closure_error_stops_calling_and_keeps_connection_usable() -> Result<(), Error> {
     let mut conn = get_conn()?;
     let mut stmt = conn.prepare(FIVE_ROWS)?;
