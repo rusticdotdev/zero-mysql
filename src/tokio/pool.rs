@@ -63,26 +63,36 @@ impl Pool {
         if conn.is_broken() {
             return;
         }
-        if self.opts.pool_reset_conn {
-            let Ok(handle) = tokio::runtime::Handle::try_current() else {
-                return;
-            };
-            let pool = Arc::clone(self);
-            handle.spawn(async move {
-                if conn.reset(&pool.opts).await.is_ok() {
-                    pool.push_idle(conn);
-                }
-                drop(permit);
-            });
-        } else {
-            self.push_idle(conn);
+        if !self.opts.pool_reset_conn {
+            match self.push_idle(conn) {
+                Some(excess_conn) => conn = excess_conn,
+                None => return,
+            }
         }
+        let Ok(handle) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let pool = Arc::clone(self);
+        handle.spawn(async move {
+            let unused = if pool.opts.pool_reset_conn && conn.reset(&pool.opts).await.is_ok() {
+                pool.push_idle(conn)
+            } else {
+                Some(conn)
+            };
+            if let Some(unused_conn) = unused {
+                let _ = unused_conn.close().await;
+            }
+            drop(permit);
+        });
     }
 
-    fn push_idle(&self, conn: Conn) {
+    fn push_idle(&self, conn: Conn) -> Option<Conn> {
         let mut conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
         if conns.len() < self.max_idle {
             conns.push(conn);
+            None
+        } else {
+            Some(conn)
         }
     }
 }

@@ -18,7 +18,7 @@ use crate::protocol::command::query::write_query;
 use crate::protocol::command::utility::DropHandler;
 use crate::protocol::command::utility::FirstHandler;
 use crate::protocol::command::utility::write_ping;
-use crate::protocol::command::utility::{restore_session_sql, write_reset_connection};
+use crate::protocol::command::utility::{restore_session_sql, write_quit, write_reset_connection};
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
 use crate::protocol::response::ErrPayloadBytes;
@@ -40,6 +40,18 @@ pub struct Conn {
     in_transaction: bool,
     is_broken: bool,
     client_connection_id: u64,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        if self.is_broken {
+            return;
+        }
+        // SO_LINGER is off by default, so closing the socket returns immediately
+        // and the OS sends the buffered COM_QUIT and the FIN afterwards.
+        write_quit(self.buffer_set.new_write_buffer());
+        let _ = self.write_payload();
+    }
 }
 
 impl Conn {

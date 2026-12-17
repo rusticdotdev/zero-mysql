@@ -198,6 +198,10 @@ name = "compio_bulk_unit_results"
 required-features = ["compio"]
 
 [[test]]
+name = "compio_close"
+required-features = ["compio"]
+
+[[test]]
 name = "tls"
 required-features = ["sync-tls", "tokio-tls", "compio", "compio-tls"]
 

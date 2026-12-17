@@ -18,7 +18,7 @@ use crate::protocol::command::prepared::{
 };
 use crate::protocol::command::query::{Query, write_query};
 use crate::protocol::command::utility::{
-    DropHandler, FirstHandler, restore_session_sql, write_ping, write_reset_connection,
+    DropHandler, FirstHandler, restore_session_sql, write_ping, write_quit, write_reset_connection,
 };
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
@@ -470,6 +470,16 @@ impl Conn {
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.query_drop(&restore_session_sql(opts)).await
+    }
+
+    pub async fn close(mut self) -> Result<()> {
+        if self.is_broken {
+            return Err(Error::ConnectionBroken);
+        }
+        // SO_LINGER is off by default, so closing the socket returns immediately
+        // and the OS sends the buffered COM_QUIT and the FIN afterwards.
+        write_quit(self.buffer_set.new_write_buffer());
+        self.write_payload().await
     }
 
     pub async fn transaction<F, R>(&mut self, f: F) -> Result<R>

@@ -71,25 +71,35 @@ impl Pool {
             return;
         }
         if !self.opts.pool_reset_conn {
-            self.push_idle(conn);
-            return;
+            match self.push_idle(conn) {
+                Some(excess_conn) => conn = excess_conn,
+                None => return,
+            }
         }
         let pool = Rc::clone(self);
-        let reset = async move {
-            if conn.reset(&pool.opts).await.is_ok() {
-                pool.push_idle(conn);
+        let reset_or_close = async move {
+            let unused = if pool.opts.pool_reset_conn && conn.reset(&pool.opts).await.is_ok() {
+                pool.push_idle(conn)
+            } else {
+                Some(conn)
+            };
+            if let Some(unused_conn) = unused {
+                let _ = unused_conn.close().await;
             }
             drop(permit);
         };
         // Without a runtime (e.g. during shutdown) the connection cannot be
         // reset, so it is dropped instead of returned to the pool.
-        let _ = compio::runtime::Runtime::try_with_current(|rt| rt.spawn(reset).detach());
+        let _ = compio::runtime::Runtime::try_with_current(|rt| rt.spawn(reset_or_close).detach());
     }
 
-    fn push_idle(&self, conn: Conn) {
+    fn push_idle(&self, conn: Conn) -> Option<Conn> {
         let mut conns = self.conns.borrow_mut();
         if conns.len() < self.max_idle {
             conns.push(conn);
+            None
+        } else {
+            Some(conn)
         }
     }
 }
