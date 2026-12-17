@@ -52,7 +52,7 @@ impl Pool {
         if conn.is_broken() {
             return;
         }
-        if self.opts.pool_reset_conn && conn.reset().is_err() {
+        if self.opts.pool_reset_conn && conn.reset(&self.opts).is_err() {
             return;
         }
         self.push_idle(conn);

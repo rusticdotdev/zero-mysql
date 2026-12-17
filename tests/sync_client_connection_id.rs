@@ -1,4 +1,5 @@
 use std::env;
+use zero_mysql::Opts;
 use zero_mysql::PreparedStatement;
 use zero_mysql::error::Error;
 use zero_mysql::protocol::command::bulk_exec::BulkFlags;
@@ -54,7 +55,7 @@ fn statement_from_another_connection_is_rejected() -> Result<(), Error> {
 fn statement_from_before_reset_is_rejected() -> Result<(), Error> {
     let mut conn = get_conn()?;
     let mut stmt = conn.prepare("SELECT ? + 10")?;
-    conn.reset()?;
+    conn.reset(&Opts::default())?;
 
     check_rejected(&mut conn, &mut stmt)?;
 

@@ -18,7 +18,7 @@ use crate::protocol::command::query::write_query;
 use crate::protocol::command::utility::DropHandler;
 use crate::protocol::command::utility::FirstHandler;
 use crate::protocol::command::utility::write_ping;
-use crate::protocol::command::utility::write_reset_connection;
+use crate::protocol::command::utility::{restore_session_sql, write_reset_connection};
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
 use crate::protocol::response::ErrPayloadBytes;
@@ -40,7 +40,6 @@ pub struct Conn {
     in_transaction: bool,
     is_broken: bool,
     client_connection_id: u64,
-    init_command: Option<String>,
 }
 
 impl Conn {
@@ -151,7 +150,6 @@ impl Conn {
             in_transaction: false,
             is_broken: false,
             client_connection_id: next_object_id(),
-            init_command: opts.init_command.clone(),
         };
 
         // Execute init command if specified
@@ -522,7 +520,7 @@ impl Conn {
     }
 
     /// Reset the connection to its initial state
-    pub fn reset(&mut self) -> Result<()> {
+    pub fn reset(&mut self, opts: &crate::opts::Opts) -> Result<()> {
         write_reset_connection(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
@@ -530,14 +528,7 @@ impl Conn {
         merge_handler_error(result, query.take_handler_error())?;
         self.in_transaction = false;
         self.client_connection_id = next_object_id();
-        if self.is_mysql() {
-            // Unlike MySQL, MariaDB restores the handshake charset on reset.
-            self.query_drop("SET NAMES utf8mb4")?;
-        }
-        if let Some(init_command) = self.init_command.clone() {
-            self.query_drop(&init_command)?;
-        }
-        Ok(())
+        self.query_drop(&restore_session_sql(opts))
     }
 
     /// Execute a closure within a transaction

@@ -1,4 +1,5 @@
-use crate::constant::CommandByte;
+use crate::constant::{CapabilityFlags, CommandByte};
+use crate::opts::Opts;
 use crate::protocol::primitive::*;
 
 pub use crate::handler::{DropHandler, FirstHandler};
@@ -22,4 +23,48 @@ pub fn write_init_db(out: &mut Vec<u8>, database: &str) {
 /// Write COM_RESET_CONNECTION command
 pub fn write_reset_connection(out: &mut Vec<u8>) {
     write_int_1(out, CommandByte::ResetConnection as u8);
+}
+
+pub(crate) fn restore_session_sql(opts: &Opts) -> String {
+    let mut sql = String::from("SET NAMES utf8mb4");
+    if opts
+        .capabilities
+        .contains(CapabilityFlags::CLIENT_IGNORE_SPACE)
+    {
+        sql.push_str(", sql_mode = CONCAT(@@sql_mode, ',IGNORE_SPACE')");
+    }
+    if let Some(db) = &opts.db {
+        sql.push_str("; USE `");
+        sql.push_str(&db.replace('`', "``"));
+        sql.push('`');
+    }
+    if let Some(init_command) = &opts.init_command {
+        sql.push_str("; ");
+        sql.push_str(init_command);
+    }
+    sql
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restore_session_sql_without_opts() {
+        assert_eq!(restore_session_sql(&Opts::default()), "SET NAMES utf8mb4");
+    }
+
+    #[test]
+    fn restore_session_sql_with_all_opts() {
+        let opts = Opts {
+            db: Some("a`b".to_string()),
+            capabilities: CapabilityFlags::CLIENT_IGNORE_SPACE,
+            init_command: Some("SET @a = 1".to_string()),
+            ..Opts::default()
+        };
+        assert_eq!(
+            restore_session_sql(&opts),
+            "SET NAMES utf8mb4, sql_mode = CONCAT(@@sql_mode, ',IGNORE_SPACE'); USE `a``b`; SET @a = 1"
+        );
+    }
 }

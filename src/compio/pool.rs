@@ -76,7 +76,7 @@ impl Pool {
         }
         let pool = Rc::clone(self);
         let reset = async move {
-            if conn.reset().await.is_ok() {
+            if conn.reset(&pool.opts).await.is_ok() {
                 pool.push_idle(conn);
             }
             drop(permit);

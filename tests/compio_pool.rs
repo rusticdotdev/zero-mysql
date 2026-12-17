@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use zero_mysql::Opts;
 use zero_mysql::compio::Pool;
+use zero_mysql::constant::CapabilityFlags;
 
 include!("common/check.rs");
 include!("common/check_eq.rs");
@@ -105,19 +106,22 @@ async fn pool_zero_max_idle_conn_keeps_no_connection() -> Result<(), Box<dyn std
 }
 
 #[compio::test]
-async fn pool_reset_conn_restores_charset_and_init_command()
--> Result<(), Box<dyn std::error::Error>> {
+async fn pool_reset_conn_restores_session() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_idle_conn = 1;
     opts.pool_max_concurrency = Some(1);
     opts.pool_reset_conn = true;
+    opts.db = Some("test".to_string());
+    opts.capabilities = CapabilityFlags::CLIENT_IGNORE_SPACE;
     opts.init_command = Some("SET @init_test = 'init'".to_string());
     let pool = Pool::new(opts)?;
 
     let mut first = pool.get().await?;
     let first_id = first.connection_id();
     first
-        .query_drop("SET NAMES latin1, @init_test = 'changed'")
+        .query_drop(
+            "SET NAMES latin1, sql_mode = '', @init_test = 'changed'; USE information_schema",
+        )
         .await?;
     drop(first);
 
@@ -125,12 +129,15 @@ async fn pool_reset_conn_restores_charset_and_init_command()
     check_eq!(second.connection_id(), first_id);
     let mut stmt = second
         .prepare(
-            "SELECT @init_test, @@character_set_client, @@character_set_connection, @@character_set_results",
+            "SELECT COUNT (*), DATABASE(), @init_test, @@character_set_client, @@character_set_connection, @@character_set_results",
         ).await?;
-    let row: Option<(String, String, String, String)> = second.exec_first(&mut stmt, ()).await?;
+    let row: Option<(i64, String, String, String, String, String)> =
+        second.exec_first(&mut stmt, ()).await?;
     check_eq!(
         row,
         Some((
+            1,
+            "test".to_string(),
             "init".to_string(),
             "utf8mb4".to_string(),
             "utf8mb4".to_string(),
