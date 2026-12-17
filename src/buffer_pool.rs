@@ -1,8 +1,6 @@
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
-use std::sync::{Arc, LazyLock};
-
-use crossbeam_queue::ArrayQueue;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use crate::BufferSet;
 
@@ -85,10 +83,13 @@ impl Drop for PooledBufferSet {
     }
 }
 
-#[derive(Debug)]
+#[derive(derive_more::Debug)]
 pub struct BufferPool {
-    buffer_sets: ArrayQueue<BufferSet>,
-    column_definition_buffers: ArrayQueue<Vec<u8>>,
+    #[debug("..")]
+    buffer_sets: Mutex<Vec<BufferSet>>,
+    #[debug("..")]
+    column_definition_buffers: Mutex<Vec<Vec<u8>>>,
+    capacity: usize,
     /// When a buffer is returned to the pool, calls `Vec::shrink_to(soft_buffer_cap)`
     pub soft_buffer_cap: Option<usize>,
 }
@@ -96,15 +97,20 @@ pub struct BufferPool {
 impl BufferPool {
     pub fn new(capacity: usize) -> Self {
         Self {
-            buffer_sets: ArrayQueue::new(capacity),
-            column_definition_buffers: ArrayQueue::new(capacity),
+            buffer_sets: Mutex::new(Vec::with_capacity(capacity)),
+            column_definition_buffers: Mutex::new(Vec::with_capacity(capacity)),
+            capacity,
             soft_buffer_cap: None,
         }
     }
 
     pub fn get_buffer_set(self: &Arc<Self>) -> PooledBufferSet {
-        let buffer_set = self.buffer_sets.pop().unwrap_or_default();
-        PooledBufferSet::new(Arc::clone(self), buffer_set)
+        let buffer_set = self
+            .buffer_sets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        PooledBufferSet::new(Arc::clone(self), buffer_set.unwrap_or_default())
     }
 
     pub fn return_buffer_set(&self, mut buffer_set: BufferSet) {
@@ -127,18 +133,34 @@ impl BufferPool {
         }
 
         // Ignore if pool is full
-        let _ = self.buffer_sets.push(buffer_set);
+        let mut buffer_sets = self
+            .buffer_sets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if buffer_sets.len() < self.capacity {
+            buffer_sets.push(buffer_set);
+        }
     }
 
     pub fn get_column_definition(self: &Arc<Self>) -> PooledColumnDefinitionVec {
-        let vec = self.column_definition_buffers.pop().unwrap_or_default();
-        PooledColumnDefinitionVec::new(Arc::clone(self), vec)
+        let vec = self
+            .column_definition_buffers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        PooledColumnDefinitionVec::new(Arc::clone(self), vec.unwrap_or_default())
     }
 
     pub fn return_column_definition(&self, mut vec: Vec<u8>) {
         vec.clear();
         // Ignore if pool is full
-        let _ = self.column_definition_buffers.push(vec);
+        let mut column_definition_buffers = self
+            .column_definition_buffers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if column_definition_buffers.len() < self.capacity {
+            column_definition_buffers.push(vec);
+        }
     }
 }
 

@@ -95,3 +95,32 @@ fn return_buffer_set_shrinks_to_soft_buffer_cap() {
     assert_eq!(recycled.write_buffer().len(), 4);
     assert!(recycled.write_buffer.capacity() < GROWN);
 }
+
+#[test]
+fn buffer_pool_keeps_at_most_capacity_buffer_sets() {
+    use std::sync::Arc;
+
+    use crate::BufferPool;
+
+    const GROWN: usize = 1024 * 1024;
+
+    for capacity in [0, 1, 2] {
+        let pool = Arc::new(BufferPool::new(capacity));
+        let mut taken: Vec<_> = std::iter::repeat_with(|| pool.get_buffer_set())
+            .take(3)
+            .collect();
+        for buffer_set in &mut taken {
+            buffer_set.read_buffer.resize(GROWN, 0);
+        }
+        drop(taken);
+
+        let taken_again: Vec<_> = std::iter::repeat_with(|| pool.get_buffer_set())
+            .take(3)
+            .collect();
+        let recycled = taken_again
+            .iter()
+            .filter(|buffer_set| buffer_set.read_buffer.capacity() >= GROWN)
+            .count();
+        assert_eq!(recycled, capacity);
+    }
+}

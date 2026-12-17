@@ -3188,7 +3188,6 @@ dependencies = [
  "color-eyre",
  "compio",
  "criterion",
- "crossbeam-queue",
  "derive_more",
  "diesel",
  "futures-rustls",

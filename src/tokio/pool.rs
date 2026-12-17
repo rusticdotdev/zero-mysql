@@ -1,8 +1,7 @@
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use crossbeam_queue::ArrayQueue;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::error::Result;
@@ -12,20 +11,23 @@ use super::Conn;
 
 pub struct Pool {
     opts: Opts,
-    conns: ArrayQueue<Conn>,
+    conns: Mutex<Vec<Conn>>,
+    max_idle: usize,
     semaphore: Option<Arc<Semaphore>>,
 }
 
 impl Pool {
-    pub fn new(opts: Opts) -> Self {
+    pub fn new(opts: Opts) -> Result<Self> {
+        opts.check_pool_max_concurrency()?;
         let semaphore = opts
             .pool_max_concurrency
             .map(|n| Arc::new(Semaphore::new(n)));
-        Self {
-            conns: ArrayQueue::new(opts.pool_max_idle_conn),
+        Ok(Self {
+            conns: Mutex::new(Vec::new()),
+            max_idle: opts.pool_max_idle_conn,
             opts,
             semaphore,
-        }
+        })
     }
 
     pub async fn get(self: &Arc<Self>) -> Result<PooledConn> {
@@ -40,7 +42,12 @@ impl Pool {
                 )?),
                 None => None,
             };
-        let mut conn = match self.conns.pop() {
+        let idle = self
+            .conns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let mut conn = match idle {
             Some(c) => c,
             None => Conn::new(self.opts.clone()).await?,
         };
@@ -63,12 +70,19 @@ impl Pool {
             let pool = Arc::clone(self);
             handle.spawn(async move {
                 if conn.reset().await.is_ok() {
-                    let _ = pool.conns.push(conn);
+                    pool.push_idle(conn);
                 }
                 drop(permit);
             });
         } else {
-            let _ = self.conns.push(conn);
+            self.push_idle(conn);
+        }
+    }
+
+    fn push_idle(&self, conn: Conn) {
+        let mut conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
+        if conns.len() < self.max_idle {
+            conns.push(conn);
         }
     }
 }

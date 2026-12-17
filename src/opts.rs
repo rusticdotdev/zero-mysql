@@ -171,6 +171,15 @@ impl Opts {
             None => Ok(Cow::Borrowed(&self.password)),
         }
     }
+
+    pub(crate) fn check_pool_max_concurrency(&self) -> Result<(), Error> {
+        if self.pool_max_concurrency == Some(0) {
+            return Err(Error::InvalidOpts(
+                "pool_max_concurrency must be at least 1".to_string(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Default for Opts {

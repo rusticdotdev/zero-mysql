@@ -21,17 +21,18 @@ pub struct Pool {
 }
 
 impl Pool {
-    pub fn new(opts: Opts) -> Rc<Self> {
+    pub fn new(opts: Opts) -> Result<Rc<Self>> {
+        opts.check_pool_max_concurrency()?;
         let max_idle = opts.pool_max_idle_conn;
         let semaphore = opts
             .pool_max_concurrency
             .map(|n| Arc::new(Semaphore::new(n)));
-        Rc::new(Self {
+        Ok(Rc::new(Self {
             opts,
             conns: RefCell::new(Vec::new()),
             max_idle,
             semaphore,
-        })
+        }))
     }
 
     pub async fn get(self: &Rc<Self>) -> Result<PooledConn> {

@@ -20,7 +20,7 @@ fn test_url() -> String {
 async fn pool_max_concurrency() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_concurrency = Some(1);
-    let pool = Pool::new(opts);
+    let pool = Pool::new(opts)?;
 
     let mut first = pool.get().await?;
     let acquired = Rc::new(Cell::new(false));
@@ -48,7 +48,7 @@ async fn pool_max_concurrency() -> Result<(), Box<dyn std::error::Error>> {
 async fn pool_no_reset_conn() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_reset_conn = false;
-    let pool = Pool::new(opts);
+    let pool = Pool::new(opts)?;
 
     let mut first = pool.get().await?;
     let first_id = first.connection_id();
@@ -66,9 +66,40 @@ async fn pool_no_reset_conn() -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn pool_drop_outside_runtime() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = compio::runtime::Runtime::new()?;
-    let pool = Pool::new(Opts::try_from(test_url().as_str())?);
+    let pool = Pool::new(Opts::try_from(test_url().as_str())?)?;
     let conn = runtime.block_on(pool.get())?;
     // Must not panic even though no runtime is current here.
     drop(conn);
+    Ok(())
+}
+
+#[test]
+fn pool_rejects_zero_max_concurrency() {
+    let opts = Opts {
+        pool_max_concurrency: Some(0),
+        ..Opts::default()
+    };
+    assert!(matches!(
+        Pool::new(opts),
+        Err(zero_mysql::error::Error::InvalidOpts(_))
+    ));
+}
+
+#[compio::test]
+async fn pool_zero_max_idle_conn_keeps_no_connection() -> Result<(), Box<dyn std::error::Error>> {
+    for pool_reset_conn in [true, false] {
+        let mut opts = Opts::try_from(test_url().as_str())?;
+        opts.pool_max_idle_conn = 0;
+        opts.pool_max_concurrency = Some(1);
+        opts.pool_reset_conn = pool_reset_conn;
+        let pool = Pool::new(opts)?;
+
+        let first = pool.get().await?;
+        let first_id = first.connection_id();
+        drop(first);
+
+        let second = pool.get().await?;
+        check!(second.connection_id() != first_id);
+    }
     Ok(())
 }

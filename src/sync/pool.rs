@@ -1,8 +1,6 @@
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
-
-use crossbeam_queue::ArrayQueue;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::error::Result;
 use crate::opts::Opts;
@@ -12,25 +10,33 @@ use super::semaphore::{Permit, Semaphore};
 
 pub struct Pool {
     opts: Opts,
-    conns: ArrayQueue<Conn>,
+    conns: Mutex<Vec<Conn>>,
+    max_idle: usize,
     semaphore: Option<Arc<Semaphore>>,
 }
 
 impl Pool {
-    pub fn new(opts: Opts) -> Self {
+    pub fn new(opts: Opts) -> Result<Self> {
+        opts.check_pool_max_concurrency()?;
         let semaphore = opts
             .pool_max_concurrency
             .map(|n| Arc::new(Semaphore::new(n)));
-        Self {
-            conns: ArrayQueue::new(opts.pool_max_idle_conn),
+        Ok(Self {
+            conns: Mutex::new(Vec::new()),
+            max_idle: opts.pool_max_idle_conn,
             opts,
             semaphore,
-        }
+        })
     }
 
     pub fn get(self: &Arc<Self>) -> Result<PooledConn> {
         let permit = self.semaphore.as_ref().map(Semaphore::acquire);
-        let mut conn = match self.conns.pop() {
+        let idle = self
+            .conns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let mut conn = match idle {
             Some(c) => c,
             None => Conn::new(self.opts.clone())?,
         };
@@ -49,7 +55,14 @@ impl Pool {
         if self.opts.pool_reset_conn && conn.reset().is_err() {
             return;
         }
-        let _ = self.conns.push(conn);
+        self.push_idle(conn);
+    }
+
+    fn push_idle(&self, conn: Conn) {
+        let mut conns = self.conns.lock().unwrap_or_else(PoisonError::into_inner);
+        if conns.len() < self.max_idle {
+            conns.push(conn);
+        }
     }
 }
 

@@ -16,7 +16,7 @@ fn test_url() -> String {
 #[tokio::test]
 async fn pool_basic() -> Result<(), Box<dyn std::error::Error>> {
     let opts = Opts::try_from(test_url().as_str())?;
-    let pool = Arc::new(Pool::new(opts));
+    let pool = Arc::new(Pool::new(opts)?);
 
     let mut conn = pool.get().await?;
     conn.query_drop("SELECT 1").await?;
@@ -28,7 +28,7 @@ async fn pool_connection_reuse() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_idle_conn = 1;
     opts.pool_reset_conn = false;
-    let pool = Arc::new(Pool::new(opts));
+    let pool = Arc::new(Pool::new(opts)?);
 
     // Get first connection and remember its ID
     let conn1 = pool.get().await?;
@@ -51,7 +51,7 @@ async fn pool_max_idle_conn() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_idle_conn = 2;
     opts.pool_reset_conn = false;
-    let pool = Arc::new(Pool::new(opts));
+    let pool = Arc::new(Pool::new(opts)?);
 
     // Get 3 connections
     let conn1 = pool.get().await?;
@@ -94,7 +94,7 @@ async fn pool_max_concurrency() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_concurrency = Some(2);
     opts.pool_reset_conn = false;
-    let pool = Arc::new(Pool::new(opts));
+    let pool = Arc::new(Pool::new(opts)?);
 
     let active_count = Arc::new(AtomicUsize::new(0));
     let max_active = Arc::new(AtomicUsize::new(0));
@@ -147,7 +147,7 @@ async fn pool_reset_conn() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_idle_conn = 1;
     opts.pool_reset_conn = true;
-    let pool = Arc::new(Pool::new(opts));
+    let pool = Arc::new(Pool::new(opts)?);
 
     // Get a connection and set a session variable
     {
@@ -221,7 +221,7 @@ async fn pool_concurrent_tasks() -> Result<(), Box<dyn std::error::Error>> {
     let mut opts = Opts::try_from(test_url().as_str())?;
     opts.pool_max_idle_conn = 5;
     opts.pool_reset_conn = false;
-    let pool = Arc::new(Pool::new(opts));
+    let pool = Arc::new(Pool::new(opts)?);
 
     let mut handles = vec![];
 
@@ -236,6 +236,37 @@ async fn pool_concurrent_tasks() -> Result<(), Box<dyn std::error::Error>> {
 
     for handle in handles {
         handle.await??;
+    }
+    Ok(())
+}
+
+#[test]
+fn pool_rejects_zero_max_concurrency() {
+    let opts = Opts {
+        pool_max_concurrency: Some(0),
+        ..Opts::default()
+    };
+    assert!(matches!(
+        Pool::new(opts),
+        Err(zero_mysql::error::Error::InvalidOpts(_))
+    ));
+}
+
+#[tokio::test]
+async fn pool_zero_max_idle_conn_keeps_no_connection() -> Result<(), Box<dyn std::error::Error>> {
+    for pool_reset_conn in [true, false] {
+        let mut opts = Opts::try_from(test_url().as_str())?;
+        opts.pool_max_idle_conn = 0;
+        opts.pool_max_concurrency = Some(1);
+        opts.pool_reset_conn = pool_reset_conn;
+        let pool = Arc::new(Pool::new(opts)?);
+
+        let first = pool.get().await?;
+        let first_id = first.connection_id();
+        drop(first);
+
+        let second = pool.get().await?;
+        check!(second.connection_id() != first_id);
     }
     Ok(())
 }
