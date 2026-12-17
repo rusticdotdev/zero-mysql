@@ -429,25 +429,23 @@ impl Conn {
     }
 
     pub async fn query_drop(&mut self, sql: &str) -> Result<()> {
-        write_query(self.buffer_set.new_write_buffer(), sql);
-        let mut handler = DropHandler::default();
-        let mut query = Query::new(&mut handler);
-        let result = self.drive(&mut query).await;
-        merge_handler_error(result, query.take_handler_error())
+        self.query(sql, &mut DropHandler::default()).await
     }
 
     pub async fn ping(&mut self) -> Result<()> {
         write_ping(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
-        self.drive(&mut query).await
+        let result = self.drive(&mut query).await;
+        merge_handler_error(result, query.take_handler_error())
     }
 
     pub async fn reset(&mut self) -> Result<()> {
         write_reset_connection(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
-        self.drive(&mut query).await?;
+        let result = self.drive(&mut query).await;
+        merge_handler_error(result, query.take_handler_error())?;
         self.in_transaction = false;
         Ok(())
     }

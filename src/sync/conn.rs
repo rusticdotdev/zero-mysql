@@ -483,11 +483,7 @@ impl Conn {
 
     /// Execute a text protocol SQL query and discard the result
     pub fn query_drop(&mut self, sql: &str) -> Result<()> {
-        write_query(self.buffer_set.new_write_buffer(), sql);
-        let mut handler = DropHandler::default();
-        let mut query = Query::new(&mut handler);
-        let result = self.drive(&mut query);
-        merge_handler_error(result, query.take_handler_error())
+        self.query(sql, &mut DropHandler::default())
     }
 
     /// Send a ping to the server to check if the connection is alive
@@ -497,7 +493,8 @@ impl Conn {
         write_ping(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
-        self.drive(&mut query)
+        let result = self.drive(&mut query);
+        merge_handler_error(result, query.take_handler_error())
     }
 
     /// Reset the connection to its initial state
@@ -505,7 +502,8 @@ impl Conn {
         write_reset_connection(self.buffer_set.new_write_buffer());
         let mut handler = DropHandler::default();
         let mut query = Query::new(&mut handler);
-        self.drive(&mut query)?;
+        let result = self.drive(&mut query);
+        merge_handler_error(result, query.take_handler_error())?;
         self.in_transaction = false;
         Ok(())
     }
