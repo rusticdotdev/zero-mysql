@@ -32,7 +32,7 @@ pub mod value;
 pub use buffer::BufferSet;
 pub use buffer_pool::BufferPool;
 pub use conn_state::ConnState;
-pub use opts::{Opts, TlsMode};
+pub use opts::{ClientTimeout, Opts, TlsMode};
 pub use prepared::PreparedStatement;
 pub use statement::{IntoStatement, Statement};
 

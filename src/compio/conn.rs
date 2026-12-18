@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use compio::net::TcpStream;
 #[cfg(unix)]
 use compio::net::UnixStream;
@@ -39,6 +41,7 @@ pub struct Conn {
     is_broken: bool,
     client_connection_id: u64,
     stmt_cache: StatementCache,
+    query_timeout: Option<Duration>,
     pub(super) state: ConnState,
 }
 
@@ -48,7 +51,10 @@ impl Conn {
         Error: From<O::Error>,
     {
         let opts: crate::opts::Opts = opts.try_into()?;
+        timeout(opts.client_timeout.connect, Self::connect(&opts)).await
+    }
 
+    async fn connect(opts: &crate::opts::Opts) -> Result<Self> {
         #[cfg(unix)]
         let stream = if let Some(socket_path) = &opts.socket {
             let stream = UnixStream::connect(socket_path).await?;
@@ -62,6 +68,7 @@ impl Conn {
             let addr = format!("{}:{}", opts.host, opts.port);
             let stream = TcpStream::connect(&addr).await?;
             stream.set_nodelay(opts.tcp_nodelay)?;
+            opts.set_tcp_keepalive(&stream)?;
             Stream::tcp(stream)
         };
 
@@ -80,13 +87,18 @@ impl Conn {
             let addr = format!("{}:{}", opts.host, opts.port);
             let stream = TcpStream::connect(&addr).await?;
             stream.set_nodelay(opts.tcp_nodelay)?;
+            opts.set_tcp_keepalive(&stream)?;
             Stream::tcp(stream)
         };
 
-        Self::new_with_stream(stream, &opts).await
+        Self::handshake(stream, opts).await
     }
 
     pub async fn new_with_stream(stream: Stream, opts: &crate::opts::Opts) -> Result<Self> {
+        timeout(opts.client_timeout.connect, Self::handshake(stream, opts)).await
+    }
+
+    async fn handshake(stream: Stream, opts: &crate::opts::Opts) -> Result<Self> {
         let mut conn_stream = stream;
         let mut buffer_set = opts.buffer_pool.get_buffer_set();
 
@@ -138,6 +150,7 @@ impl Conn {
             is_broken: false,
             client_connection_id: next_object_id(),
             stmt_cache: StatementCache::new(opts.stmt_cache_size),
+            query_timeout: opts.client_timeout.query,
             state: ConnState {
                 db: opts.db.clone(),
             },
@@ -253,6 +266,10 @@ impl Conn {
 
     /// Send the request in the write buffer and drive a state machine to completion.
     async fn drive<S: StateMachine>(&mut self, state_machine: &mut S) -> Result<()> {
+        timeout(self.query_timeout, self.drive_state_machine(state_machine)).await
+    }
+
+    async fn drive_state_machine<S: StateMachine>(&mut self, state_machine: &mut S) -> Result<()> {
         let mut guard = self.mark_broken_on_drop()?;
         let conn: &mut Self = &mut guard;
         conn.write_payload().await?;
@@ -524,7 +541,7 @@ impl Conn {
         // SO_LINGER is off by default, so closing the socket returns immediately
         // and the OS sends the buffered COM_QUIT and the FIN afterwards.
         write_quit(self.buffer_set.new_write_buffer());
-        self.write_payload().await
+        timeout(self.query_timeout, self.write_payload()).await
     }
 
     pub async fn transaction<F, R>(&mut self, f: F) -> Result<R>
@@ -623,4 +640,17 @@ async fn write_handshake_payload(
     }
     stream.flush().await?;
     Ok(())
+}
+
+pub(crate) async fn timeout<T>(
+    duration: Option<Duration>,
+    future: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(duration) = duration else {
+        return future.await;
+    };
+    match compio::time::timeout(duration, future).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(Error::Timeout),
+    }
 }

@@ -87,6 +87,7 @@ impl Conn {
             let addr = format!("{}:{}", opts.host, opts.port);
             let stream = TcpStream::connect(&addr)?;
             stream.set_nodelay(opts.tcp_nodelay)?;
+            opts.set_tcp_keepalive(&stream)?;
             Stream::tcp(stream)
         };
 
@@ -105,6 +106,7 @@ impl Conn {
             let addr = format!("{}:{}", opts.host, opts.port);
             let stream = TcpStream::connect(&addr)?;
             stream.set_nodelay(opts.tcp_nodelay)?;
+            opts.set_tcp_keepalive(&stream)?;
             Stream::tcp(stream)
         };
 

@@ -3217,6 +3217,7 @@ dependencies = [
  "sha2 0.11.3",
  "simdutf8",
  "smart-default",
+ "socket2",
  "thiserror",
  "time",
  "tokio",

@@ -22,6 +22,8 @@ pub enum Error {
     Server(#[from] ErrPayload),
     #[error("Network error: {0}")]
     Network(#[from] std::io::Error),
+    #[error("Timed out")]
+    Timeout,
     #[error("Authentication failed on the client side: {0}")]
     ClientSideAuth(String),
     #[error("Incompatible server: {0}")]
@@ -63,6 +65,7 @@ impl Error {
             Error::InvalidUsage(_) | Error::Encode(_) | Error::Decode(_) => false,
             Error::InvalidOpts(_)
             | Error::Network(_)
+            | Error::Timeout
             | Error::ClientSideAuth(_)
             | Error::IncompatibleServer(_)
             | Error::Unsupported(_)

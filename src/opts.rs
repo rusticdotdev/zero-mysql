@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Duration;
 
 use url::Url;
 
@@ -33,6 +34,27 @@ impl TlsMode {
 
     pub(crate) fn requires_channel_binding(self) -> bool {
         matches!(self, Self::MariaDbChannelBinding | Self::MariaDbHardened)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientTimeout {
+    pub connect: Option<Duration>,
+    pub query: Option<Duration>,
+    pub tcp_keepalive_idle_secs: u32,
+    pub tcp_keepalive_interval_secs: u32,
+    pub tcp_keepalive_count: u32,
+}
+
+impl Default for ClientTimeout {
+    fn default() -> Self {
+        Self {
+            connect: Some(Duration::from_secs(5)),
+            query: Some(Duration::from_secs(5)),
+            tcp_keepalive_idle_secs: 1,
+            tcp_keepalive_interval_secs: 1,
+            tcp_keepalive_count: 5,
+        }
     }
 }
 
@@ -160,6 +182,8 @@ pub struct Opts {
 
     pub stmt_cache_size: usize,
 
+    pub client_timeout: ClientTimeout,
+
     /// `BufferPool` to reuse byte buffers (`Vec<u8>`).
     ///
     /// Default: `GLOBAL_BUFFER_POOL`
@@ -180,6 +204,44 @@ impl Opts {
                 "pool_max_concurrency must be at least 1".to_string(),
             ));
         }
+        Ok(())
+    }
+
+    pub(crate) fn set_tcp_keepalive<S>(&self, socket: &S) -> Result<(), Error>
+    where
+        for<'a> socket2::SockRef<'a>: From<&'a S>,
+    {
+        if self.client_timeout.tcp_keepalive_idle_secs == 0
+            || self.client_timeout.tcp_keepalive_interval_secs == 0
+            || self.client_timeout.tcp_keepalive_count == 0
+        {
+            return Err(Error::InvalidOpts(format!(
+                "tcp_keepalive_idle_secs, tcp_keepalive_interval_secs and tcp_keepalive_count must be at least 1, got {}, {}, {}",
+                self.client_timeout.tcp_keepalive_idle_secs,
+                self.client_timeout.tcp_keepalive_interval_secs,
+                self.client_timeout.tcp_keepalive_count
+            )));
+        }
+        let keepalive = socket2::TcpKeepalive::new().with_time(Duration::from_secs(u64::from(
+            self.client_timeout.tcp_keepalive_idle_secs,
+        )));
+        #[cfg(any(
+            target_os = "android",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "illumos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "netbsd",
+            target_os = "windows",
+        ))]
+        let keepalive = keepalive
+            .with_interval(Duration::from_secs(u64::from(
+                self.client_timeout.tcp_keepalive_interval_secs,
+            )))
+            .with_retries(self.client_timeout.tcp_keepalive_count);
+        socket2::SockRef::from(socket).set_tcp_keepalive(&keepalive)?;
         Ok(())
     }
 }
@@ -205,6 +267,7 @@ impl Default for Opts {
             pool_max_idle_conn: 100,
             pool_max_concurrency: None,
             stmt_cache_size: 100,
+            client_timeout: ClientTimeout::default(),
             buffer_pool: Arc::clone(&GLOBAL_BUFFER_POOL),
         }
     }
@@ -233,6 +296,23 @@ fn parse_usize(key: &str, value: &str) -> Result<usize, Error> {
     })
 }
 
+fn parse_seconds(key: &str, value: &str) -> Result<Option<Duration>, Error> {
+    let duration = value
+        .parse()
+        .ok()
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .ok_or_else(|| Error::InvalidOpts(format!("Invalid {}: {}", key, value)))?;
+    Ok((!duration.is_zero()).then_some(duration))
+}
+
+fn parse_positive(key: &str, value: &str) -> Result<u32, Error> {
+    value
+        .parse()
+        .ok()
+        .filter(|parsed| *parsed > 0)
+        .ok_or_else(|| Error::InvalidOpts(format!("Invalid {}: {}", key, value)))
+}
+
 /// Decode a percent-encoded URL component such as the user or password.
 fn percent_decode(s: &str) -> Result<String, Error> {
     percent_encoding::percent_decode_str(s)
@@ -259,6 +339,11 @@ fn percent_decode(s: &str) -> Result<String, Error> {
 /// - `pool_reset_conn`
 /// - `pool_max_idle_conn`
 /// - `pool_max_concurrency`
+/// - `client_timeout.connect`
+/// - `client_timeout.query`
+/// - `client_timeout.tcp_keepalive_idle_secs`
+/// - `client_timeout.tcp_keepalive_interval_secs`
+/// - `client_timeout.tcp_keepalive_count`
 ///
 /// Boolean values accept: `1`, `0`, `true`, `false`, `True`, `False`
 ///
@@ -345,6 +430,21 @@ impl TryFrom<&Url> for Opts {
                 "stmt_cache_size" => opts.stmt_cache_size = parse_usize(&key, &value)?,
                 "pool_max_concurrency" => {
                     opts.pool_max_concurrency = Some(parse_usize(&key, &value)?)
+                }
+                "client_timeout.connect" => {
+                    opts.client_timeout.connect = parse_seconds(&key, &value)?;
+                }
+                "client_timeout.query" => {
+                    opts.client_timeout.query = parse_seconds(&key, &value)?;
+                }
+                "client_timeout.tcp_keepalive_idle_secs" => {
+                    opts.client_timeout.tcp_keepalive_idle_secs = parse_positive(&key, &value)?;
+                }
+                "client_timeout.tcp_keepalive_interval_secs" => {
+                    opts.client_timeout.tcp_keepalive_interval_secs = parse_positive(&key, &value)?;
+                }
+                "client_timeout.tcp_keepalive_count" => {
+                    opts.client_timeout.tcp_keepalive_count = parse_positive(&key, &value)?;
                 }
                 _ => {
                     return Err(Error::InvalidOpts(format!(

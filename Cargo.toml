@@ -18,7 +18,7 @@ members = ["zero-mysql-derive"]
 [features]
 default = ["sync", "tokio", "derive"]
 sync = []
-tokio = ["dep:tokio", "tokio/io-util", "tokio/net", "tokio/rt"]
+tokio = ["dep:tokio", "tokio/io-util", "tokio/net", "tokio/rt", "tokio/time"]
 sync-tls = ["dep:rustls", "dep:rustls-platform-verifier"]
 tokio-tls = ["dep:rustls", "dep:rustls-platform-verifier", "dep:tokio-rustls"]
 derive = ["dep:zero-mysql-derive"]
@@ -26,7 +26,7 @@ with-uuid = ["dep:uuid"]
 with-jiff = ["dep:jiff"]
 with-time = ["dep:time"]
 with-rust-decimal = ["dep:rust_decimal"]
-compio = ["dep:compio", "dep:tokio"]
+compio = ["dep:compio", "dep:tokio", "compio/time"]
 compio-tls = ["compio/rustls", "dep:futures-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
@@ -48,6 +48,7 @@ diesel = { version = "2", features = [
   "i-implement-a-third-party-backend-and-opt-into-breaking-changes",
 ], optional = true }
 zerocopy = { version = "0.8", features = ["derive"] }
+socket2 = { version = "0.6", features = ["all"] }
 sha1 = "0.11"
 sha2 = "0.11"
 aws-lc-rs = "1"
