@@ -142,8 +142,8 @@ pub const CAPABILITIES_ALWAYS_ENABLED: CapabilityFlags = CapabilityFlags::CLIENT
 
 // Capabilities that are configurable by user
 pub const CAPABILITIES_CONFIGURABLE: CapabilityFlags = CapabilityFlags::CLIENT_FOUND_ROWS
-    .union(CapabilityFlags::CLIENT_COMPRESS)
-    .union(CapabilityFlags::CLIENT_LOCAL_FILES)
+    // .union(CapabilityFlags::CLIENT_COMPRESS) // TODO
+    // .union(CapabilityFlags::CLIENT_LOCAL_FILES) // TODO
     .union(CapabilityFlags::CLIENT_IGNORE_SPACE)
     .union(CapabilityFlags::CLIENT_CAN_HANDLE_EXPIRED_PASSWORDS);
 
@@ -151,6 +151,8 @@ pub const CAPABILITIES_CONFIGURABLE: CapabilityFlags = CapabilityFlags::CLIENT_F
 pub const CAPABILITIES_ALWAYS_DISABLED: CapabilityFlags =
     CapabilityFlags::CLIENT_CONNECT_WITH_DB // This is automatically set if opts.db is provided
         .union(CapabilityFlags::CLIENT_OPTIONAL_RESULTSET_METADATA) // TODO
+        .union(CapabilityFlags::CLIENT_COMPRESS) // TODO
+        .union(CapabilityFlags::CLIENT_LOCAL_FILES) // TODO
         .union(CapabilityFlags::CLIENT_NO_SCHEMA)
         .union(CapabilityFlags::CLIENT_ODBC)
         .union(CapabilityFlags::CLIENT_INTERACTIVE)
