@@ -9,6 +9,8 @@ use crate::protocol::command::utility::restore_opts_sql;
 use super::Conn;
 use super::semaphore::{Permit, Semaphore};
 
+const MAX_PINGED_IDLE_CONNS: usize = 2;
+
 pub struct Pool {
     opts: Opts,
     conns: Mutex<Vec<Conn>>,
@@ -32,21 +34,29 @@ impl Pool {
 
     pub fn get(self: &Arc<Self>) -> Result<PooledConn> {
         let permit = self.semaphore.as_ref().map(Semaphore::acquire);
-        let idle = self
-            .conns
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pop();
-        let mut conn = match idle {
-            Some(c) => c,
-            None => Conn::new(self.opts.clone())?,
+        let conn = 'conn: {
+            for _ in 0..MAX_PINGED_IDLE_CONNS {
+                let Some(mut conn) = self.pop_idle() else {
+                    break;
+                };
+                if conn.ping().is_ok() {
+                    break 'conn conn;
+                }
+            }
+            Conn::new(self.opts.clone())?
         };
-        conn.ping()?;
         Ok(PooledConn {
             conn: ManuallyDrop::new(conn),
             pool: Arc::clone(self),
             permit,
         })
+    }
+
+    fn pop_idle(&self) -> Option<Conn> {
+        self.conns
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop()
     }
 
     fn check_in(&self, mut conn: Conn) {

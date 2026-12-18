@@ -44,6 +44,7 @@ pub struct ClientTimeout {
     pub tcp_keepalive_idle_secs: u32,
     pub tcp_keepalive_interval_secs: u32,
     pub tcp_keepalive_count: u32,
+    pub pool_get: Option<Duration>,
 }
 
 impl Default for ClientTimeout {
@@ -54,6 +55,7 @@ impl Default for ClientTimeout {
             tcp_keepalive_idle_secs: 1,
             tcp_keepalive_interval_secs: 1,
             tcp_keepalive_count: 5,
+            pool_get: Some(Duration::from_secs(30)),
         }
     }
 }
@@ -344,6 +346,7 @@ fn percent_decode(s: &str) -> Result<String, Error> {
 /// - `client_timeout.tcp_keepalive_idle_secs`
 /// - `client_timeout.tcp_keepalive_interval_secs`
 /// - `client_timeout.tcp_keepalive_count`
+/// - `client_timeout.pool_get`
 ///
 /// Boolean values accept: `1`, `0`, `true`, `false`, `True`, `False`
 ///
@@ -445,6 +448,9 @@ impl TryFrom<&Url> for Opts {
                 }
                 "client_timeout.tcp_keepalive_count" => {
                     opts.client_timeout.tcp_keepalive_count = parse_positive(&key, &value)?;
+                }
+                "client_timeout.pool_get" => {
+                    opts.client_timeout.pool_get = parse_seconds(&key, &value)?;
                 }
                 _ => {
                     return Err(Error::InvalidOpts(format!(

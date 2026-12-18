@@ -203,7 +203,7 @@ async fn compio_query_timeout_is_per_request() -> TestResult {
 #[test]
 fn url_parses_timeout_options() -> TestResult {
     let opts = Opts::try_from(
-        "mysql://u@localhost/db?client_timeout.connect=2.5&client_timeout.query=0&client_timeout.tcp_keepalive_idle_secs=30&client_timeout.tcp_keepalive_interval_secs=5&client_timeout.tcp_keepalive_count=3",
+        "mysql://u@localhost/db?client_timeout.connect=2.5&client_timeout.query=0&client_timeout.tcp_keepalive_idle_secs=30&client_timeout.tcp_keepalive_interval_secs=5&client_timeout.tcp_keepalive_count=3&client_timeout.pool_get=0.5",
     )?;
     assert_eq!(
         opts.client_timeout.connect,
@@ -213,6 +213,10 @@ fn url_parses_timeout_options() -> TestResult {
     assert_eq!(opts.client_timeout.tcp_keepalive_idle_secs, 30);
     assert_eq!(opts.client_timeout.tcp_keepalive_interval_secs, 5);
     assert_eq!(opts.client_timeout.tcp_keepalive_count, 3);
+    assert_eq!(
+        opts.client_timeout.pool_get,
+        Some(Duration::from_millis(500))
+    );
     Ok(())
 }
 
@@ -222,6 +226,7 @@ fn assert_default_timeouts(client_timeout: ClientTimeout) {
     assert_eq!(client_timeout.tcp_keepalive_idle_secs, 1);
     assert_eq!(client_timeout.tcp_keepalive_interval_secs, 1);
     assert_eq!(client_timeout.tcp_keepalive_count, 5);
+    assert_eq!(client_timeout.pool_get, Some(Duration::from_secs(30)));
 }
 
 #[test]
@@ -250,6 +255,7 @@ fn url_rejects_invalid_timeout_options() {
         "client_timeout.connect=-1",
         "client_timeout.query=NaN",
         "client_timeout.query=inf",
+        "client_timeout.pool_get=-1",
         "client_timeout.tcp_keepalive_idle_secs=0",
         "client_timeout.tcp_keepalive_interval_secs=0",
         "client_timeout.tcp_keepalive_idle_secs=1.5",

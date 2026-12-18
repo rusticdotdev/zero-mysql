@@ -4,11 +4,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use crate::backoff::{full_jitter, is_permanent};
 use crate::error::Result;
 use crate::opts::Opts;
 use crate::protocol::command::utility::restore_opts_sql;
 
 use super::Conn;
+use super::conn::timeout;
+
+const MAX_PINGED_IDLE_CONNS: usize = 2;
 
 pub struct Pool {
     opts: Opts,
@@ -32,8 +36,8 @@ impl Pool {
     }
 
     pub async fn get(self: &Arc<Self>) -> Result<PooledConn> {
-        let permit =
-            match &self.semaphore {
+        timeout(self.opts.client_timeout.pool_get, async {
+            let permit = match &self.semaphore {
                 Some(sem) => Some(Arc::clone(sem).acquire_owned().await.map_err(
                     |_acquire_err| {
                         crate::error::Error::ProtocolBug(color_eyre::eyre::eyre!(
@@ -43,21 +47,40 @@ impl Pool {
                 )?),
                 None => None,
             };
-        let idle = self
-            .conns
+            let conn = 'conn: {
+                for _ in 0..MAX_PINGED_IDLE_CONNS {
+                    let Some(mut conn) = self.pop_idle() else {
+                        break;
+                    };
+                    if conn.ping().await.is_ok() {
+                        break 'conn conn;
+                    }
+                }
+                let mut attempt = 0;
+                loop {
+                    match Conn::new(self.opts.clone()).await {
+                        Ok(conn) => break 'conn conn,
+                        Err(error) if is_permanent(&error) => return Err(error),
+                        Err(_) => {}
+                    }
+                    tokio::time::sleep(full_jitter(attempt)).await;
+                    attempt = attempt.saturating_add(1);
+                }
+            };
+            Ok(PooledConn {
+                conn: ManuallyDrop::new(conn),
+                pool: Arc::clone(self),
+                permit,
+            })
+        })
+        .await
+    }
+
+    fn pop_idle(&self) -> Option<Conn> {
+        self.conns
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .pop();
-        let mut conn = match idle {
-            Some(c) => c,
-            None => Conn::new(self.opts.clone()).await?,
-        };
-        conn.ping().await?;
-        Ok(PooledConn {
-            conn: ManuallyDrop::new(conn),
-            pool: Arc::clone(self),
-            permit,
-        })
+            .pop()
     }
 
     fn check_in(self: &Arc<Self>, mut conn: Conn, permit: Option<OwnedSemaphorePermit>) {
