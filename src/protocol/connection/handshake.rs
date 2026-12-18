@@ -156,12 +156,12 @@ pub fn write_auth_switch_response(out: &mut Vec<u8>, auth_data: &[u8]) {
 /// * `challenge` - 20-byte challenge from server (auth_plugin_data)
 ///
 /// # Returns
-/// 20-byte authentication response
-pub fn auth_mysql_native_password(password: &str, challenge: &[u8]) -> [u8; 20] {
+/// 20-byte authentication response, or empty for an empty password
+pub fn auth_mysql_native_password(password: &str, challenge: &[u8]) -> Vec<u8> {
     use sha1::{Digest, Sha1};
 
     if password.is_empty() {
-        return [0_u8; 20];
+        return Vec::new();
     }
 
     // stage1_hash = SHA1(password)
@@ -177,12 +177,11 @@ pub fn auth_mysql_native_password(password: &str, challenge: &[u8]) -> [u8; 20] 
     let token_hash = hasher.finalize();
 
     // result = stage1_hash XOR token_hash
-    let mut result = [0_u8; 20];
-    for i in 0..20 {
-        result[i] = stage1_hash[i] ^ token_hash[i];
-    }
-
-    result
+    stage1_hash
+        .iter()
+        .zip(token_hash.iter())
+        .map(|(a, b)| a ^ b)
+        .collect()
 }
 
 fn certificate_digest(password: &str, scramble: &[u8], fingerprint: &[u8; 32]) -> String {
@@ -212,12 +211,12 @@ fn certificate_digest(password: &str, scramble: &[u8], fingerprint: &[u8; 32]) -
 /// * `challenge` - 20-byte challenge from server (auth_plugin_data)
 ///
 /// # Returns
-/// 32-byte authentication response
-pub fn auth_caching_sha2_password(password: &str, challenge: &[u8]) -> [u8; 32] {
+/// 32-byte authentication response, or empty for an empty password
+pub fn auth_caching_sha2_password(password: &str, challenge: &[u8]) -> Vec<u8> {
     use sha2::{Digest, Sha256};
 
     if password.is_empty() {
-        return [0_u8; 32];
+        return Vec::new();
     }
 
     // stage1 = SHA256(password)
@@ -233,12 +232,11 @@ pub fn auth_caching_sha2_password(password: &str, challenge: &[u8]) -> [u8; 32] 
     let scramble = hasher.finalize();
 
     // result = stage1 XOR scramble
-    let mut result = [0_u8; 32];
-    for i in 0..32 {
-        result[i] = stage1[i] ^ scramble[i];
-    }
-
-    result
+    stage1
+        .iter()
+        .zip(scramble.iter())
+        .map(|(a, b)| a ^ b)
+        .collect()
 }
 
 /// caching_sha2_password fast auth result
@@ -575,13 +573,11 @@ impl<'a> Handshake<'a> {
                         // Compute auth response for new plugin
                         let (auth_response, is_caching_sha2) = match auth_switch.plugin_name {
                             b"mysql_native_password" => (
-                                auth_mysql_native_password(&self.password, auth_switch.plugin_data)
-                                    .to_vec(),
+                                auth_mysql_native_password(&self.password, auth_switch.plugin_data),
                                 false,
                             ),
                             b"caching_sha2_password" => (
-                                auth_caching_sha2_password(&self.password, auth_switch.plugin_data)
-                                    .to_vec(),
+                                auth_caching_sha2_password(&self.password, auth_switch.plugin_data),
                                 true,
                             ),
                             plugin => {
@@ -751,10 +747,10 @@ impl<'a> Handshake<'a> {
         let auth_response = {
             match auth_plugin_name {
                 b"mysql_native_password" => {
-                    auth_mysql_native_password(&self.password, &handshake.auth_plugin_data).to_vec()
+                    auth_mysql_native_password(&self.password, &handshake.auth_plugin_data)
                 }
                 b"caching_sha2_password" => {
-                    auth_caching_sha2_password(&self.password, &handshake.auth_plugin_data).to_vec()
+                    auth_caching_sha2_password(&self.password, &handshake.auth_plugin_data)
                 }
                 plugin => {
                     return Err(Error::Unsupported(
@@ -1008,6 +1004,38 @@ mod tests {
         handshake.step(buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
         handshake.step(buffer_set)
+    }
+
+    #[test]
+    fn empty_password_sends_empty_auth_response() -> crate::error::Result<()> {
+        let opts = Opts {
+            user: "root".to_string(),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, false)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+        check_eq!(
+            buffer_set.write_buffer_mut()[4 + 32..],
+            *b"root\0\0mysql_native_password\0"
+        );
+
+        buffer_set.read_buffer = [
+            &b"\xFEcaching_sha2_password\0"[..],
+            b"01234567890123456789\0",
+        ]
+        .concat();
+        handshake.step(&mut buffer_set)?;
+        check_eq!(buffer_set.write_buffer_mut()[4..], *b"");
+
+        buffer_set.read_buffer = vec![0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00];
+        check!(matches!(
+            handshake.step(&mut buffer_set)?,
+            HandshakeAction::Finished
+        ));
+        Ok(())
     }
 
     #[test]
