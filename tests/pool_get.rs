@@ -1,7 +1,7 @@
 #![cfg(all(feature = "sync", feature = "tokio", feature = "compio"))]
 #![allow(clippy::panic_in_result_fn)]
 
-use std::net::TcpListener;
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -73,6 +73,59 @@ impl ClosingServer {
     fn accepted(&self) -> usize {
         self.accepted.load(Ordering::SeqCst)
     }
+}
+
+// ─── Flaky Proxy ──────────────────────────────────────────────────────────────
+
+const REJECTED_CONNECTIONS: usize = 3;
+
+struct FlakyProxy {
+    port: u16,
+    accepted: Arc<AtomicUsize>,
+}
+
+impl FlakyProxy {
+    fn spawn(upstream_host: String, upstream_port: u16) -> std::io::Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&accepted);
+        thread::spawn(move || {
+            for client in listener.incoming() {
+                let Ok(client) = client else {
+                    return;
+                };
+                if counter.fetch_add(1, Ordering::SeqCst) < REJECTED_CONNECTIONS {
+                    continue;
+                }
+                let Ok(server) = TcpStream::connect((upstream_host.as_str(), upstream_port)) else {
+                    return;
+                };
+                forward(client, server);
+            }
+        });
+        Ok(Self { port, accepted })
+    }
+
+    fn accepted(&self) -> usize {
+        self.accepted.load(Ordering::SeqCst)
+    }
+}
+
+fn forward(client: TcpStream, server: TcpStream) {
+    let (Ok(mut client_reader), Ok(mut server_reader)) = (client.try_clone(), server.try_clone())
+    else {
+        return;
+    };
+    let (mut client_writer, mut server_writer) = (client, server);
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut client_reader, &mut server_writer);
+        let _ = server_writer.shutdown(Shutdown::Write);
+    });
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut server_reader, &mut client_writer);
+        let _ = client_writer.shutdown(Shutdown::Write);
+    });
 }
 
 fn assert_retried_until_deadline<T>(
@@ -263,5 +316,28 @@ fn sync_get_connects_when_idle_conns_are_dead() -> TestResult {
     let mut conn = pool.get()?;
     assert!(!ids.contains(&conn.connection_id()));
     conn.query_drop("SELECT 1")?;
+    Ok(())
+}
+
+#[test]
+fn sync_get_retries_connect_until_success() -> TestResult {
+    let mut opts = pool_opts()?;
+    let proxy = FlakyProxy::spawn(opts.host.clone(), opts.port)?;
+    opts.host = "127.0.0.1".into();
+    opts.port = proxy.port;
+    let pool = Arc::new(zero_mysql::sync::Pool::new(opts)?);
+
+    let mut conn = pool.get()?;
+    conn.query_drop("SELECT 1")?;
+    assert_eq!(proxy.accepted(), REJECTED_CONNECTIONS + 1);
+    Ok(())
+}
+
+#[test]
+fn sync_get_returns_invalid_opts_immediately() -> TestResult {
+    let pool = Arc::new(zero_mysql::sync::Pool::new(Opts::default())?);
+    let started = Instant::now();
+    let result = pool.get();
+    assert_returned_immediately(result, started.elapsed());
     Ok(())
 }

@@ -1,7 +1,9 @@
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
+use crate::backoff::{full_jitter, is_permanent};
 use crate::error::Result;
 use crate::opts::Opts;
 use crate::protocol::command::utility::restore_opts_sql;
@@ -43,7 +45,16 @@ impl Pool {
                     break 'conn conn;
                 }
             }
-            Conn::new(self.opts.clone())?
+            let mut attempt = 0;
+            loop {
+                match Conn::new(self.opts.clone()) {
+                    Ok(conn) => break 'conn conn,
+                    Err(error) if is_permanent(&error) => return Err(error),
+                    Err(_) => {}
+                }
+                thread::sleep(full_jitter(attempt));
+                attempt = attempt.saturating_add(1);
+            }
         };
         Ok(PooledConn {
             conn: ManuallyDrop::new(conn),

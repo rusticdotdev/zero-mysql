@@ -9,7 +9,6 @@
 //!
 //! [User Guide](https://elbaro.github.io/zero-mysql/)
 
-#[cfg(any(feature = "tokio", feature = "compio"))]
 mod backoff;
 mod buffer;
 mod buffer_pool;
