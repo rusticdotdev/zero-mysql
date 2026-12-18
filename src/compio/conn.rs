@@ -409,8 +409,7 @@ impl Conn {
         }
         if !self.is_mariadb() {
             for param in params {
-                self.exec_prepared(stmt, param, &mut DropHandler::default())
-                    .await?;
+                self.exec_prepared(stmt, param, handler).await?;
             }
             Ok(())
         } else {

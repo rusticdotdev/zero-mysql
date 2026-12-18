@@ -411,9 +411,9 @@ impl Conn {
             stmt.check_num_params(num_params)?;
         }
         if !self.is_mariadb() {
-            // Fallback to multiple exec_drop for non-MariaDB servers
+            // Fallback to multiple exec for non-MariaDB servers
             for param in params {
-                self.exec_prepared(stmt, param, &mut DropHandler::default())?;
+                self.exec_prepared(stmt, param, handler)?;
             }
             Ok(())
         } else {
