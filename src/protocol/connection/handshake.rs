@@ -239,6 +239,16 @@ pub fn auth_caching_sha2_password(password: &str, challenge: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+fn compute_auth_response(plugin_name: &[u8], password: &str, challenge: &[u8]) -> Result<Vec<u8>> {
+    match plugin_name {
+        b"mysql_native_password" => Ok(auth_mysql_native_password(password, challenge)),
+        b"caching_sha2_password" => Ok(auth_caching_sha2_password(password, challenge)),
+        plugin => Err(Error::Unsupported(
+            String::from_utf8_lossy(plugin).to_string(),
+        )),
+    }
+}
+
 /// caching_sha2_password fast auth result
 ///
 /// After sending the initial auth response, server may respond with:
@@ -580,21 +590,12 @@ impl<'a> Handshake<'a> {
                         self.check_channel_binding_plugin(auth_switch.plugin_name)?;
 
                         // Compute auth response for new plugin
-                        let (auth_response, is_caching_sha2) = match auth_switch.plugin_name {
-                            b"mysql_native_password" => (
-                                auth_mysql_native_password(&self.password, auth_switch.plugin_data),
-                                false,
-                            ),
-                            b"caching_sha2_password" => (
-                                auth_caching_sha2_password(&self.password, auth_switch.plugin_data),
-                                true,
-                            ),
-                            plugin => {
-                                return Err(Error::Unsupported(
-                                    String::from_utf8_lossy(plugin).to_string(),
-                                ));
-                            }
-                        };
+                        let auth_response = compute_auth_response(
+                            auth_switch.plugin_name,
+                            &self.password,
+                            auth_switch.plugin_data,
+                        )?;
+                        let is_caching_sha2 = auth_switch.plugin_name == b"caching_sha2_password";
 
                         self.auth_switch_scramble = Some(auth_switch.plugin_data.to_vec());
                         write_auth_switch_response(buffer_set.new_write_buffer(), &auth_response);
@@ -757,21 +758,11 @@ impl<'a> Handshake<'a> {
         // Compute auth response based on plugin name
         let auth_plugin_name = &buffer_set.initial_handshake[handshake.auth_plugin_name.clone()];
         self.check_channel_binding_plugin(auth_plugin_name)?;
-        let auth_response = {
-            match auth_plugin_name {
-                b"mysql_native_password" => {
-                    auth_mysql_native_password(&self.password, &handshake.auth_plugin_data)
-                }
-                b"caching_sha2_password" => {
-                    auth_caching_sha2_password(&self.password, &handshake.auth_plugin_data)
-                }
-                plugin => {
-                    return Err(Error::Unsupported(
-                        String::from_utf8_lossy(plugin).to_string(),
-                    ));
-                }
-            }
-        };
+        let auth_response = compute_auth_response(
+            auth_plugin_name,
+            &self.password,
+            &handshake.auth_plugin_data,
+        )?;
 
         let out = &mut buffer_set.write_buffer;
         // capability flags (4 bytes)
