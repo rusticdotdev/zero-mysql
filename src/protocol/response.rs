@@ -114,9 +114,10 @@ impl TryFrom<ErrPayloadBytes<'_>> for ErrPayload {
 
         let (error_code, data) = read_int_2(data)?;
 
-        // marker is '#'
-        let (_sql_state_marker, data) = read_string_fix(data, 1)?;
-        let (sql_state, data) = read_string_fix(data, 5)?;
+        let (sql_state, data) = match data.strip_prefix(b"#") {
+            Some(data) => read_string_fix(data, 5)?,
+            None => (&b"HY000"[..], data),
+        };
 
         Ok(ErrPayload {
             error_code,
@@ -168,9 +169,30 @@ pub fn read_eof_packet(payload: &[u8]) -> Result<&EofPacket> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_macros::check_eq;
 
     #[test]
     fn eof_packet_has_alignment_of_1() {
         assert_eq!(std::mem::align_of::<EofPacket>(), 1);
+    }
+
+    #[test]
+    fn err_payload_with_sql_state() -> Result<()> {
+        let err = ErrPayload::try_from(ErrPayloadBytes(b"\xFF\x48\x04#HY000No tables used"))?;
+        check_eq!(err.error_code, 1096);
+        check_eq!(err.sql_state, "HY000");
+        check_eq!(err.message, "No tables used");
+        check_eq!(err.to_string(), "ERROR 1096 (HY000): No tables used");
+        Ok(())
+    }
+
+    #[test]
+    fn err_payload_without_sql_state() -> Result<()> {
+        let err = ErrPayload::try_from(ErrPayloadBytes(b"\xFF\x10\x04Too many connections"))?;
+        check_eq!(err.error_code, 1040);
+        check_eq!(err.sql_state, "HY000");
+        check_eq!(err.message, "Too many connections");
+        check_eq!(err.to_string(), "ERROR 1040 (HY000): Too many connections");
+        Ok(())
     }
 }
