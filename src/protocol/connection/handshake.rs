@@ -112,7 +112,7 @@ pub struct AuthSwitchRequest<'buf> {
 
 /// Read auth switch request (0xFE with length >= 9)
 pub fn read_auth_switch_request(payload: &[u8]) -> Result<AuthSwitchRequest<'_>> {
-    let (header, mut data) = read_int_1(payload)?;
+    let (header, data) = read_int_1(payload)?;
     if header != 0xFE {
         return Err(Error::ProtocolBug(eyre!(
             "expected auth switch header 0xFE, got 0x{:02X}",
@@ -120,19 +120,20 @@ pub fn read_auth_switch_request(payload: &[u8]) -> Result<AuthSwitchRequest<'_>>
         )));
     }
 
-    let (plugin_name, rest) = read_string_null(data)?;
-    data = rest;
+    let (plugin_name, plugin_data) = read_string_null(data)?;
+    let plugin_data = match plugin_name {
+        b"mysql_native_password" | b"caching_sha2_password" => {
+            plugin_data.strip_suffix(&[0]).ok_or_else(|| {
+                Error::ProtocolBug(eyre!("auth switch request plugin data not null-terminated"))
+            })?
+        }
+        _ => plugin_data,
+    };
 
-    if let Some(0) = data.last() {
-        Ok(AuthSwitchRequest {
-            plugin_name,
-            plugin_data: &data[..data.len() - 1],
-        })
-    } else {
-        Err(Error::ProtocolBug(eyre!(
-            "auth switch request plugin data not null-terminated"
-        )))
-    }
+    Ok(AuthSwitchRequest {
+        plugin_name,
+        plugin_data,
+    })
 }
 
 /// Write auth switch response
@@ -381,13 +382,16 @@ enum HandshakeState {
     /// SSL request written, waiting for TLS upgrade to complete
     WaitingTlsUpgrade,
     /// Handshake response written, waiting for auth result
-    WaitingAuthResult,
+    AfterHandshakeResponse,
     /// After auth switch response. `caching_sha2` = whether we might receive AuthMoreData (0x01).
-    WaitingFinalAuthResult { caching_sha2: bool },
+    AfterAuthSwitchResponse {
+        caching_sha2: bool,
+    },
     /// After caching_sha2 fast auth success (0x03) — waiting for the OK packet.
-    WaitingCachingSha2FastAuthOk,
+    AfterCachingSha2FastAuthSuccess,
     /// After requesting RSA public key (0x02) — waiting for AuthMoreData with PEM key.
-    WaitingRsaPublicKey,
+    AfterRsaPublicKeyRequest,
+    AfterCachingSha2FullAuthPassword,
     /// Connected (terminal state)
     Connected,
 }
@@ -534,7 +538,7 @@ impl<'a> Handshake<'a> {
                     self.write_handshake_response(buffer_set)?;
                     let seq = self.next_sequence_id;
                     self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
-                    self.state = HandshakeState::WaitingAuthResult;
+                    self.state = HandshakeState::AfterHandshakeResponse;
 
                     Ok(HandshakeAction::WritePacket { sequence_id: seq })
                 }
@@ -547,22 +551,22 @@ impl<'a> Handshake<'a> {
 
                 let seq = self.next_sequence_id;
                 self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
-                self.state = HandshakeState::WaitingAuthResult;
+                self.state = HandshakeState::AfterHandshakeResponse;
 
                 Ok(HandshakeAction::WritePacket { sequence_id: seq })
             }
 
-            HandshakeState::WaitingAuthResult => {
+            HandshakeState::AfterHandshakeResponse => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
                     return Err(Error::ProtocolBug(eyre!(
-                        "empty payload while waiting for auth result"
+                        "empty payload after handshake response"
                     )));
                 }
 
                 // Get initial plugin name from stored handshake
                 let initial_handshake = self.initial_handshake.as_ref().ok_or_else(|| {
-                    Error::ProtocolBug(eyre!("initial_handshake not set in WaitingAuthResult"))
+                    Error::ProtocolBug(eyre!("initial_handshake not set in AfterHandshakeResponse"))
                 })?;
                 let initial_plugin =
                     &buffer_set.initial_handshake[initial_handshake.auth_plugin_name.clone()];
@@ -584,42 +588,19 @@ impl<'a> Handshake<'a> {
                             )))
                         }
                     }
-                    0xFE => {
-                        // Auth switch request
-                        let auth_switch = read_auth_switch_request(payload)?;
-                        self.check_channel_binding_plugin(auth_switch.plugin_name)?;
-
-                        // Compute auth response for new plugin
-                        let auth_response = compute_auth_response(
-                            auth_switch.plugin_name,
-                            &self.password,
-                            auth_switch.plugin_data,
-                        )?;
-                        let is_caching_sha2 = auth_switch.plugin_name == b"caching_sha2_password";
-
-                        self.auth_switch_scramble = Some(auth_switch.plugin_data.to_vec());
-                        write_auth_switch_response(buffer_set.new_write_buffer(), &auth_response);
-
-                        let seq = self.next_sequence_id;
-                        self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
-                        self.state = HandshakeState::WaitingFinalAuthResult {
-                            caching_sha2: is_caching_sha2,
-                        };
-
-                        Ok(HandshakeAction::WritePacket { sequence_id: seq })
-                    }
+                    0xFE => self.handle_auth_switch_request(buffer_set),
                     header => Err(Error::ProtocolBug(eyre!(
-                        "unexpected packet header 0x{:02X} while waiting for auth result",
+                        "unexpected packet header 0x{:02X} after handshake response",
                         header
                     ))),
                 }
             }
 
-            HandshakeState::WaitingFinalAuthResult { caching_sha2 } => {
+            HandshakeState::AfterAuthSwitchResponse { caching_sha2 } => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
                     return Err(Error::ProtocolBug(eyre!(
-                        "empty payload while waiting for final auth result"
+                        "empty payload after auth switch response"
                     )));
                 }
 
@@ -630,14 +611,37 @@ impl<'a> Handshake<'a> {
                         Err(ErrPayloadBytes(payload).into())
                     }
                     0x01 if *caching_sha2 => self.handle_auth_more_data(buffer_set),
+                    0xFE => self.handle_auth_switch_request(buffer_set),
                     header => Err(Error::ProtocolBug(eyre!(
-                        "unexpected packet header 0x{:02X} while waiting for final auth result",
+                        "unexpected packet header 0x{:02X} after auth switch response",
                         header
                     ))),
                 }
             }
 
-            HandshakeState::WaitingCachingSha2FastAuthOk => {
+            HandshakeState::AfterCachingSha2FullAuthPassword => {
+                let payload = &buffer_set.read_buffer[..];
+                if payload.is_empty() {
+                    return Err(Error::ProtocolBug(eyre!(
+                        "empty payload after caching_sha2 full auth password"
+                    )));
+                }
+
+                match payload[0] {
+                    0x00 => self.handle_auth_ok(payload),
+                    0xFF => {
+                        // ERR packet - authentication failed
+                        Err(ErrPayloadBytes(payload).into())
+                    }
+                    0xFE => self.handle_auth_switch_request(buffer_set),
+                    header => Err(Error::ProtocolBug(eyre!(
+                        "unexpected packet header 0x{:02X} after caching_sha2 full auth password",
+                        header
+                    ))),
+                }
+            }
+
+            HandshakeState::AfterCachingSha2FastAuthSuccess => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
                     return Err(Error::ProtocolBug(eyre!(
@@ -655,7 +659,7 @@ impl<'a> Handshake<'a> {
                 }
             }
 
-            HandshakeState::WaitingRsaPublicKey => {
+            HandshakeState::AfterRsaPublicKeyRequest => {
                 let payload = &buffer_set.read_buffer[..];
                 if payload.is_empty() {
                     return Err(Error::ProtocolBug(eyre!(
@@ -694,9 +698,7 @@ impl<'a> Handshake<'a> {
 
                 let seq = self.next_sequence_id;
                 self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
-                self.state = HandshakeState::WaitingFinalAuthResult {
-                    caching_sha2: false,
-                };
+                self.state = HandshakeState::AfterCachingSha2FullAuthPassword;
 
                 Ok(HandshakeAction::WritePacket { sequence_id: seq })
             }
@@ -842,9 +844,37 @@ impl<'a> Handshake<'a> {
         Ok(())
     }
 
+    fn handle_auth_switch_request<'buf>(
+        &mut self,
+        buffer_set: &'buf mut BufferSet,
+    ) -> Result<HandshakeAction<'buf>> {
+        // Auth switch request
+        let auth_switch = read_auth_switch_request(&buffer_set.read_buffer)?;
+        self.check_channel_binding_plugin(auth_switch.plugin_name)?;
+
+        // Compute auth response for new plugin
+        let auth_response = compute_auth_response(
+            auth_switch.plugin_name,
+            &self.password,
+            auth_switch.plugin_data,
+        )?;
+        let is_caching_sha2 = auth_switch.plugin_name == b"caching_sha2_password";
+
+        self.auth_switch_scramble = Some(auth_switch.plugin_data.to_vec());
+        write_auth_switch_response(buffer_set.new_write_buffer(), &auth_response);
+
+        let seq = self.next_sequence_id;
+        self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
+        self.state = HandshakeState::AfterAuthSwitchResponse {
+            caching_sha2: is_caching_sha2,
+        };
+
+        Ok(HandshakeAction::WritePacket { sequence_id: seq })
+    }
+
     /// Handle AuthMoreData (0x01) packet for caching_sha2_password.
     ///
-    /// Called from both `WaitingAuthResult` and `WaitingFinalAuthResult { caching_sha2: true }`.
+    /// Called from both `AfterHandshakeResponse` and `AfterAuthSwitchResponse { caching_sha2: true }`.
     fn handle_auth_more_data<'buf>(
         &mut self,
         buffer_set: &'buf mut BufferSet,
@@ -862,7 +892,7 @@ impl<'a> Handshake<'a> {
         match result {
             CachingSha2PasswordFastAuthResult::Success => {
                 // Fast auth succeeded — server will send OK next
-                self.state = HandshakeState::WaitingCachingSha2FastAuthOk;
+                self.state = HandshakeState::AfterCachingSha2FastAuthSuccess;
                 Ok(HandshakeAction::ReadPacket(&mut buffer_set.read_buffer))
             }
             CachingSha2PasswordFastAuthResult::FullAuthRequired => {
@@ -874,9 +904,7 @@ impl<'a> Handshake<'a> {
 
                     let seq = self.next_sequence_id;
                     self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
-                    self.state = HandshakeState::WaitingFinalAuthResult {
-                        caching_sha2: false,
-                    };
+                    self.state = HandshakeState::AfterCachingSha2FullAuthPassword;
 
                     Ok(HandshakeAction::WritePacket { sequence_id: seq })
                 } else {
@@ -885,7 +913,7 @@ impl<'a> Handshake<'a> {
 
                     let seq = self.next_sequence_id;
                     self.next_sequence_id = self.next_sequence_id.wrapping_add(2);
-                    self.state = HandshakeState::WaitingRsaPublicKey;
+                    self.state = HandshakeState::AfterRsaPublicKeyRequest;
 
                     Ok(HandshakeAction::WritePacket { sequence_id: seq })
                 }
@@ -1121,6 +1149,114 @@ mod tests {
     }
 
     #[test]
+    fn second_auth_switch_request_is_answered() -> crate::error::Result<()> {
+        let opts = Opts {
+            password: "pw".to_string(),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, false, false)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = [
+            &b"\xFEcaching_sha2_password\0"[..],
+            b"01234567890123456789\0",
+        ]
+        .concat();
+        handshake.step(&mut buffer_set)?;
+        check_eq!(
+            buffer_set.write_buffer_mut()[4..],
+            auth_caching_sha2_password("pw", b"01234567890123456789")
+        );
+
+        buffer_set.read_buffer = [
+            &b"\xFEmysql_native_password\0"[..],
+            b"ABCDEFGHIJKLMNOPQRST\0",
+        ]
+        .concat();
+        check!(matches!(
+            handshake.step(&mut buffer_set)?,
+            HandshakeAction::WritePacket { sequence_id: 5 }
+        ));
+        check_eq!(
+            buffer_set.write_buffer_mut()[4..],
+            auth_mysql_native_password("pw", b"ABCDEFGHIJKLMNOPQRST")
+        );
+
+        buffer_set.read_buffer = vec![0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00];
+        check!(matches!(
+            handshake.step(&mut buffer_set)?,
+            HandshakeAction::Finished
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn auth_switch_request_after_full_auth_is_answered() -> crate::error::Result<()> {
+        let opts = Opts {
+            password: "pw".to_string(),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, false, true)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = [
+            &b"\xFEcaching_sha2_password\0"[..],
+            b"01234567890123456789\0",
+        ]
+        .concat();
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = vec![0x01, 0x04];
+        handshake.step(&mut buffer_set)?;
+        check_eq!(buffer_set.write_buffer_mut()[4..], *b"pw\0");
+
+        buffer_set.read_buffer = [
+            &b"\xFEmysql_native_password\0"[..],
+            b"ABCDEFGHIJKLMNOPQRST\0",
+        ]
+        .concat();
+        handshake.step(&mut buffer_set)?;
+        check_eq!(
+            buffer_set.write_buffer_mut()[4..],
+            auth_mysql_native_password("pw", b"ABCDEFGHIJKLMNOPQRST")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn auth_switch_to_unsupported_plugin_without_terminator_is_unsupported()
+    -> crate::error::Result<()> {
+        let opts = Opts::default();
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, false, false)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = [&b"\xFEclient_ed25519\0"[..], &[0x41; 32]].concat();
+        check!(matches!(
+            handshake.step(&mut buffer_set),
+            Err(Error::Unsupported(plugin)) if plugin == "client_ed25519"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn auth_switch_scramble_without_terminator_is_rejected() -> crate::error::Result<()> {
+        check!(matches!(
+            read_auth_switch_request(b"\xFEmysql_native_password\0ABCDEFGHIJKLMNOPQRST"),
+            Err(Error::ProtocolBug(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn full_auth_after_tls_upgrade_sends_cleartext_password() -> crate::error::Result<()> {
         let opts = Opts {
             password: "pw".to_string(),
@@ -1202,7 +1338,7 @@ mod tests {
         };
         let mut handshake = Handshake::new(&opts, true, false)?;
         handshake.is_secure_transport = true;
-        handshake.state = HandshakeState::WaitingFinalAuthResult { caching_sha2: true };
+        handshake.state = HandshakeState::AfterAuthSwitchResponse { caching_sha2: true };
         let mut buffer_set = BufferSet::new();
         buffer_set.read_buffer = vec![0x01, 0x04];
         let error = check_err!(handshake.step(&mut buffer_set));
