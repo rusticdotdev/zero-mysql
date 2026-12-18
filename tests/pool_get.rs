@@ -341,3 +341,13 @@ fn sync_get_returns_invalid_opts_immediately() -> TestResult {
     assert_returned_immediately(result, started.elapsed());
     Ok(())
 }
+
+#[test]
+fn sync_get_retries_connect_until_deadline() -> TestResult {
+    let server = ClosingServer::spawn()?;
+    let pool = Arc::new(zero_mysql::sync::Pool::new(server.opts())?);
+    let started = Instant::now();
+    let result = pool.get();
+    assert_retried_until_deadline(result, started.elapsed(), &server);
+    Ok(())
+}
