@@ -390,6 +390,7 @@ pub struct Handshake<'a> {
     opts: &'a Opts,
     password: Cow<'a, str>,
     initial_handshake: Option<InitialHandshake>,
+    auth_switch_scramble: Option<Vec<u8>>,
     next_sequence_id: u8,
     capability_flags: Option<CapabilityFlags>,
     mariadb_capabilities: Option<MariadbCapabilityFlags>,
@@ -408,6 +409,7 @@ impl<'a> Handshake<'a> {
             opts,
             password: opts.get_password()?,
             initial_handshake: None,
+            auth_switch_scramble: None,
             next_sequence_id: 1,
             capability_flags: None,
             mariadb_capabilities: None,
@@ -587,6 +589,7 @@ impl<'a> Handshake<'a> {
                             }
                         };
 
+                        self.auth_switch_scramble = Some(auth_switch.plugin_data.to_vec());
                         write_auth_switch_response(buffer_set.new_write_buffer(), &auth_response);
 
                         let seq = self.next_sequence_id;
@@ -672,8 +675,11 @@ impl<'a> Handshake<'a> {
                     .as_ref()
                     .ok_or_else(|| Error::ProtocolBug(eyre!("initial_handshake not set")))?;
 
-                let encrypted =
-                    rsa_encrypt_password(&self.password, &handshake.auth_plugin_data, pem)?;
+                let scramble = self
+                    .auth_switch_scramble
+                    .as_deref()
+                    .unwrap_or(&handshake.auth_plugin_data);
+                let encrypted = rsa_encrypt_password(&self.password, scramble, pem)?;
 
                 let out = buffer_set.new_write_buffer();
                 out.extend_from_slice(&encrypted);
@@ -947,6 +953,61 @@ mod tests {
             *byte ^= key;
         }
         assert_eq!(decrypted, expected);
+    }
+
+    #[test]
+    #[expect(clippy::unwrap_used)]
+    fn rsa_full_auth_after_auth_switch_uses_new_scramble() -> crate::error::Result<()> {
+        use aws_lc_rs::encoding::AsDer;
+        use aws_lc_rs::rsa::{
+            KeySize, OAEP_SHA1_MGF1SHA1, OaepPrivateDecryptingKey, PrivateDecryptingKey,
+        };
+        use aws_lc_rs::signature::KeyPair;
+
+        let key_pair = aws_lc_rs::rsa::KeyPair::generate(KeySize::Rsa2048).unwrap();
+        let private_key_pkcs8 = key_pair.as_der().unwrap();
+        let public_key_der = key_pair.public_key().as_der().unwrap();
+        let pem_string = pem::encode(&pem::Pem::new(
+            "PUBLIC KEY",
+            public_key_der.as_ref().to_vec(),
+        ));
+
+        let opts = Opts {
+            password: "pw".to_string(),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, false)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+
+        let new_scramble = b"ABCDEFGHIJKLMNOPQRST";
+        buffer_set.read_buffer =
+            [&b"\xFEcaching_sha2_password\0"[..], new_scramble, b"\0"].concat();
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = vec![0x01, 0x04];
+        handshake.step(&mut buffer_set)?;
+        check_eq!(buffer_set.write_buffer_mut()[4..], [0x02]);
+
+        buffer_set.read_buffer = [&[0x01][..], pem_string.as_bytes()].concat();
+        handshake.step(&mut buffer_set)?;
+        let encrypted = buffer_set.write_buffer_mut()[4..].to_vec();
+
+        let private_key = PrivateDecryptingKey::from_pkcs8(private_key_pkcs8.as_ref()).unwrap();
+        let oaep_key = OaepPrivateDecryptingKey::new(private_key).unwrap();
+        let mut plaintext = vec![0u8; encrypted.len()];
+        let decrypted = oaep_key
+            .decrypt(&OAEP_SHA1_MGF1SHA1, &encrypted, &mut plaintext, None)
+            .unwrap();
+        let expected: Vec<u8> = b"pw\0"
+            .iter()
+            .zip(new_scramble.iter())
+            .map(|(a, b)| a ^ b)
+            .collect();
+        check_eq!(decrypted, expected.as_slice());
+        Ok(())
     }
 
     #[test]
