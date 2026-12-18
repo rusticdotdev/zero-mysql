@@ -361,6 +361,122 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
     }
 }
 
+enum PrepareState {
+    Start,
+    ReadingPrepareOk,
+    SkippingParams { remaining: u16, num_columns: u16 },
+    ReadingColumns { num_columns: usize },
+    Finished,
+}
+
+/// State machine for `COM_STMT_PREPARE`
+pub struct Prepare {
+    state: PrepareState,
+    client_connection_id: u64,
+    stmt: Option<PreparedStatement>,
+}
+
+impl Prepare {
+    pub fn new(client_connection_id: u64) -> Self {
+        Self {
+            state: PrepareState::Start,
+            client_connection_id,
+            stmt: None,
+        }
+    }
+
+    pub fn into_statement(self) -> Result<PreparedStatement> {
+        match (self.state, self.stmt) {
+            (PrepareState::Finished, Some(stmt)) => Ok(stmt),
+            _ => Err(Error::ProtocolBug(eyre!(
+                "Prepare::into_statement called before finished"
+            ))),
+        }
+    }
+
+    fn after_params<'buf>(&mut self, num_columns: u16) -> crate::protocol::command::Action<'buf> {
+        use crate::protocol::command::Action;
+        if num_columns > 0 {
+            let num_columns = num_columns as usize;
+            self.state = PrepareState::ReadingColumns { num_columns };
+            Action::ReadColumnMetadata { num_columns }
+        } else {
+            self.state = PrepareState::Finished;
+            Action::Finished
+        }
+    }
+}
+
+impl StateMachine for Prepare {
+    fn step<'buf>(
+        &mut self,
+        buffer_set: &'buf mut BufferSet,
+        _conn_state: &mut ConnState,
+    ) -> Result<crate::protocol::command::Action<'buf>> {
+        use crate::protocol::command::Action;
+        match &mut self.state {
+            PrepareState::Start => {
+                self.state = PrepareState::ReadingPrepareOk;
+                Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
+            }
+
+            PrepareState::ReadingPrepareOk => {
+                let payload = &buffer_set.read_buffer[..];
+                if payload.first() == Some(&0xFF) {
+                    return Err(ErrPayloadBytes(payload).into());
+                }
+                let prepare_ok = read_prepare_ok(payload)?;
+                let num_params = prepare_ok.num_params();
+                let num_columns = prepare_ok.num_columns();
+                self.stmt = Some(PreparedStatement::new(
+                    prepare_ok.statement_id(),
+                    num_params,
+                    self.client_connection_id,
+                ));
+                if num_params > 0 {
+                    self.state = PrepareState::SkippingParams {
+                        remaining: num_params,
+                        num_columns,
+                    };
+                    Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
+                } else {
+                    Ok(self.after_params(num_columns))
+                }
+            }
+
+            PrepareState::SkippingParams {
+                remaining,
+                num_columns,
+            } => {
+                *remaining -= 1;
+                if *remaining > 0 {
+                    Ok(Action::NeedPacket(&mut buffer_set.read_buffer))
+                } else {
+                    let columns = *num_columns;
+                    Ok(self.after_params(columns))
+                }
+            }
+
+            PrepareState::ReadingColumns { num_columns } => {
+                let column_defs = ColumnDefinitions::new(
+                    *num_columns,
+                    std::mem::take(&mut buffer_set.column_definition_buffer),
+                )?;
+                let stmt = self.stmt.as_mut().ok_or_else(|| {
+                    Error::ProtocolBug(eyre!("no prepared statement while reading columns"))
+                })?;
+                stmt.set_column_definitions(column_defs);
+                self.state = PrepareState::Finished;
+                Ok(Action::Finished)
+            }
+
+            PrepareState::Finished => Err(Error::ProtocolBug(eyre!(
+                "Prepare::step called after finished"
+            ))),
+        }
+    }
+}
+
 pub struct CloseStatement;
 
 impl StateMachine for CloseStatement {

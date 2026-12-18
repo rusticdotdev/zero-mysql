@@ -4,7 +4,6 @@ use crate::buffer_pool::PooledBufferSet;
 use crate::conn_state::{ConnState, TRACK_CONN_STATE};
 use crate::constant::CapabilityFlags;
 use crate::error::{Error, Result};
-use crate::nightly::unlikely;
 use crate::object_id::next_object_id;
 use crate::protocol::command::Action;
 use crate::protocol::command::StateMachine;
@@ -12,8 +11,8 @@ use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, wr
 use crate::protocol::command::merge_handler_error;
 use crate::protocol::command::prepared::write_close_statement;
 use crate::protocol::command::prepared::write_execute;
-use crate::protocol::command::prepared::{CloseStatement, Exec};
-use crate::protocol::command::prepared::{read_prepare_ok, write_prepare};
+use crate::protocol::command::prepared::write_prepare;
+use crate::protocol::command::prepared::{CloseStatement, Exec, Prepare};
 use crate::protocol::command::query::Query;
 use crate::protocol::command::query::write_query;
 use crate::protocol::command::utility::DropHandler;
@@ -22,7 +21,6 @@ use crate::protocol::command::utility::write_ping;
 use crate::protocol::command::utility::{write_quit, write_reset_connection};
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
-use crate::protocol::response::ErrPayloadBytes;
 use crate::protocol::r#trait::{BinaryResultSetHandler, TextResultSetHandler, param::Params};
 use crate::statement::{IntoStatement, Statement};
 use crate::statement_cache::{StatementCache, StatementKey};
@@ -255,60 +253,10 @@ impl Conn {
 
     /// Returns `Ok(statement_id)` on success
     pub fn prepare(&mut self, sql: &str) -> Result<PreparedStatement> {
-        use crate::protocol::command::ColumnDefinitions;
-
-        self.buffer_set.read_buffer.clear();
-
         write_prepare(self.buffer_set.new_write_buffer(), sql);
-
-        let mut guard = self.mark_broken_on_drop()?;
-        let conn: &mut Self = &mut guard;
-        conn.write_payload()?;
-        let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer)?;
-
-        if unlikely(
-            !conn.buffer_set.read_buffer.is_empty() && conn.buffer_set.read_buffer[0] == 0xFF,
-        ) {
-            let error = Error::from(ErrPayloadBytes(&conn.buffer_set.read_buffer));
-            if !error.is_connection_broken() {
-                std::mem::DropGuard::dismiss(guard);
-            }
-            return Err(error);
-        }
-
-        let prepare_ok = read_prepare_ok(&conn.buffer_set.read_buffer)?;
-        let statement_id = prepare_ok.statement_id();
-        let num_params = prepare_ok.num_params();
-        let num_columns = prepare_ok.num_columns();
-
-        // Skip param definitions (we don't cache them)
-        if num_params > 0 {
-            for _ in 0..num_params {
-                let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer)?;
-            }
-        }
-
-        // Read and cache column definitions for MARIADB_CLIENT_CACHE_METADATA support
-        let column_definitions = if num_columns > 0 {
-            read_column_definition_packets(
-                &mut conn.stream,
-                &mut conn.buffer_set.column_definition_buffer,
-                num_columns as usize,
-            )?;
-            Some(ColumnDefinitions::new(
-                num_columns as usize,
-                std::mem::take(&mut conn.buffer_set.column_definition_buffer),
-            )?)
-        } else {
-            None
-        };
-
-        std::mem::DropGuard::dismiss(guard);
-        let mut stmt = PreparedStatement::new(statement_id, num_params, self.client_connection_id);
-        if let Some(col_defs) = column_definitions {
-            stmt.set_column_definitions(col_defs);
-        }
-        Ok(stmt)
+        let mut prepare = Prepare::new(self.client_connection_id);
+        self.drive(&mut prepare)?;
+        prepare.into_statement()
     }
 
     /// Send the request in the write buffer and drive a state machine to completion.

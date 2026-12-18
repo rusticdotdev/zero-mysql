@@ -15,7 +15,7 @@ use crate::protocol::command::StateMachine;
 use crate::protocol::command::bulk_exec::{BulkExec, BulkFlags, BulkParamsSet, write_bulk_execute};
 use crate::protocol::command::merge_handler_error;
 use crate::protocol::command::prepared::{
-    CloseStatement, Exec, read_prepare_ok, write_close_statement, write_execute, write_prepare,
+    CloseStatement, Exec, Prepare, write_close_statement, write_execute, write_prepare,
 };
 use crate::protocol::command::query::{Query, write_query};
 use crate::protocol::command::utility::{
@@ -23,7 +23,6 @@ use crate::protocol::command::utility::{
 };
 use crate::protocol::connection::{Handshake, HandshakeAction, InitialHandshake};
 use crate::protocol::packet::PacketHeader;
-use crate::protocol::response::ErrPayloadBytes;
 use crate::protocol::r#trait::{BinaryResultSetHandler, TextResultSetHandler, param::Params};
 use crate::statement::{IntoStatement, Statement};
 use crate::statement_cache::{StatementCache, StatementKey};
@@ -224,54 +223,10 @@ impl Conn {
     }
 
     pub async fn prepare(&mut self, sql: &str) -> Result<PreparedStatement> {
-        use crate::protocol::command::ColumnDefinitions;
-
-        self.buffer_set.read_buffer.clear();
-
         write_prepare(self.buffer_set.new_write_buffer(), sql);
-
-        let mut guard = self.mark_broken_on_drop()?;
-        let conn: &mut Self = &mut guard;
-        conn.write_payload().await?;
-
-        let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer).await?;
-
-        if !conn.buffer_set.read_buffer.is_empty() && conn.buffer_set.read_buffer[0] == 0xFF {
-            let error = Error::from(ErrPayloadBytes(&conn.buffer_set.read_buffer));
-            if !error.is_connection_broken() {
-                std::mem::DropGuard::dismiss(guard);
-            }
-            return Err(error);
-        }
-
-        let prepare_ok = read_prepare_ok(&conn.buffer_set.read_buffer)?;
-        let statement_id = prepare_ok.statement_id();
-        let num_params = prepare_ok.num_params();
-        let num_columns = prepare_ok.num_columns();
-
-        // Skip param definitions (we don't cache them)
-        for _ in 0..num_params {
-            let _ = read_payload(&mut conn.stream, &mut conn.buffer_set.read_buffer).await?;
-        }
-
-        // Read and cache column definitions for MARIADB_CLIENT_CACHE_METADATA support
-        let column_definitions = if num_columns > 0 {
-            conn.read_column_definition_packets(num_columns as usize)
-                .await?;
-            Some(ColumnDefinitions::new(
-                num_columns as usize,
-                std::mem::take(&mut conn.buffer_set.column_definition_buffer),
-            )?)
-        } else {
-            None
-        };
-
-        std::mem::DropGuard::dismiss(guard);
-        let mut stmt = PreparedStatement::new(statement_id, num_params, self.client_connection_id);
-        if let Some(col_defs) = column_definitions {
-            stmt.set_column_definitions(col_defs);
-        }
-        Ok(stmt)
+        let mut prepare = Prepare::new(self.client_connection_id);
+        self.drive(&mut prepare).await?;
+        prepare.into_statement()
     }
 
     async fn read_column_definition_packets(&mut self, num_columns: usize) -> Result<u8> {
