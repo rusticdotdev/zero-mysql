@@ -956,7 +956,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::unwrap_used)]
     fn rsa_full_auth_after_auth_switch_uses_new_scramble() -> crate::error::Result<()> {
         use aws_lc_rs::encoding::AsDer;
         use aws_lc_rs::rsa::{
@@ -964,9 +963,13 @@ mod tests {
         };
         use aws_lc_rs::signature::KeyPair;
 
-        let key_pair = aws_lc_rs::rsa::KeyPair::generate(KeySize::Rsa2048).unwrap();
-        let private_key_pkcs8 = key_pair.as_der().unwrap();
-        let public_key_der = key_pair.public_key().as_der().unwrap();
+        fn crypto_error(e: impl std::fmt::Display) -> Error {
+            Error::ProtocolBug(eyre!("{e}"))
+        }
+
+        let key_pair = aws_lc_rs::rsa::KeyPair::generate(KeySize::Rsa2048).map_err(crypto_error)?;
+        let private_key_pkcs8 = key_pair.as_der().map_err(crypto_error)?;
+        let public_key_der = key_pair.public_key().as_der().map_err(crypto_error)?;
         let pem_string = pem::encode(&pem::Pem::new(
             "PUBLIC KEY",
             public_key_der.as_ref().to_vec(),
@@ -995,12 +998,13 @@ mod tests {
         handshake.step(&mut buffer_set)?;
         let encrypted = buffer_set.write_buffer_mut()[4..].to_vec();
 
-        let private_key = PrivateDecryptingKey::from_pkcs8(private_key_pkcs8.as_ref()).unwrap();
-        let oaep_key = OaepPrivateDecryptingKey::new(private_key).unwrap();
+        let private_key =
+            PrivateDecryptingKey::from_pkcs8(private_key_pkcs8.as_ref()).map_err(crypto_error)?;
+        let oaep_key = OaepPrivateDecryptingKey::new(private_key).map_err(crypto_error)?;
         let mut plaintext = vec![0u8; encrypted.len()];
         let decrypted = oaep_key
             .decrypt(&OAEP_SHA1_MGF1SHA1, &encrypted, &mut plaintext, None)
-            .unwrap();
+            .map_err(crypto_error)?;
         let expected: Vec<u8> = b"pw\0"
             .iter()
             .zip(new_scramble.iter())
