@@ -176,6 +176,7 @@ impl Conn {
             stmt_cache: StatementCache::new(opts.stmt_cache_size),
             state: ConnState {
                 db: opts.db.clone(),
+                allows_sql_mode_change: false,
             },
         };
 
@@ -185,7 +186,7 @@ impl Conn {
             init_sql.push_str("; ");
             init_sql.push_str(init_command);
         }
-        conn.query_drop(&init_sql)?;
+        conn.query_drop_opts_sql(&init_sql)?;
 
         Ok(conn)
     }
@@ -556,6 +557,13 @@ impl Conn {
     /// Execute a text protocol SQL query and discard the result
     pub fn query_drop(&mut self, sql: &str) -> Result<()> {
         self.query(sql, &mut DropHandler::default())
+    }
+
+    pub(super) fn query_drop_opts_sql(&mut self, sql: &str) -> Result<()> {
+        self.state.allows_sql_mode_change = true;
+        let result = self.query_drop(sql);
+        self.state.allows_sql_mode_change = false;
+        result
     }
 
     /// Send a ping to the server to check if the connection is alive

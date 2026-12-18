@@ -23,6 +23,7 @@ async fn unsupported_session_variables_are_rejected() -> Result<(), Error> {
         "SET character_set_connection = latin1",
         "SET character_set_results = NULL",
         "SET session_track_schema = OFF",
+        "SET sql_mode = 'ANSI_QUOTES'",
     ] {
         let mut conn = Conn::new(get_opts()?).await?;
         let error = check_err!(conn.query_drop(sql).await);
@@ -38,7 +39,7 @@ async fn supported_session_variables_are_accepted() -> Result<(), Error> {
     for sql in [
         "SET NAMES utf8mb4",
         "SET NAMES utf8mb4 COLLATE utf8mb4_bin",
-        "SET time_zone = '+09:00', sql_mode = 'ANSI_QUOTES'",
+        "SET time_zone = '+09:00'",
         "SET autocommit = 0",
     ] {
         conn.query_drop(sql).await?;
@@ -69,5 +70,15 @@ async fn reset_keeps_the_current_database() -> Result<(), Error> {
         Some(("information_schema".to_string(), "utf8mb4".to_string()))
     );
     check!(conn.query_drop("SET NAMES latin1").await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn init_command_can_set_sql_mode() -> Result<(), Error> {
+    let mut opts = get_opts()?;
+    opts.init_command = Some("SET sql_mode = 'ANSI_QUOTES'".to_string());
+    let mut conn = Conn::new(opts).await?;
+    let row: Option<(String,)> = conn.exec_first("SELECT @@sql_mode", ()).await?;
+    check_eq!(row, Some(("ANSI_QUOTES".to_string(),)));
     Ok(())
 }

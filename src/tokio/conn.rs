@@ -165,6 +165,7 @@ impl Conn {
             query_timeout: opts.client_timeout.query,
             state: ConnState {
                 db: opts.db.clone(),
+                allows_sql_mode_change: false,
             },
         };
 
@@ -174,7 +175,7 @@ impl Conn {
             init_sql.push_str("; ");
             init_sql.push_str(init_command);
         }
-        conn.query_drop(&init_sql).await?;
+        conn.query_drop_opts_sql(&init_sql).await?;
 
         Ok(conn)
     }
@@ -535,6 +536,13 @@ impl Conn {
     #[instrument(skip_all)]
     pub async fn query_drop(&mut self, sql: &str) -> Result<()> {
         self.query(sql, &mut DropHandler::default()).await
+    }
+
+    pub(super) async fn query_drop_opts_sql(&mut self, sql: &str) -> Result<()> {
+        self.state.allows_sql_mode_change = true;
+        let result = self.query_drop(sql).await;
+        self.state.allows_sql_mode_change = false;
+        result
     }
 
     /// Send a ping to the server to check if the connection is alive (async)

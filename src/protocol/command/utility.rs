@@ -50,6 +50,7 @@ mod tests {
     fn state_with_db(db: &str) -> ConnState {
         ConnState {
             db: Some(db.to_string()),
+            ..ConnState::default()
         }
     }
 

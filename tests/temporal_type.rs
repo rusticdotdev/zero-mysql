@@ -80,10 +80,16 @@ fn test_url() -> String {
         .unwrap_or_else(|_| "mysql://test:1234@localhost:3306/test?tls_mode=insecure".to_string())
 }
 
+fn conn_without_strict_mode() -> Result<zero_mysql::sync::Conn> {
+    let mut opts = zero_mysql::Opts::try_from(test_url().as_str())?;
+    opts.init_command = Some("SET SESSION sql_mode = ''".to_string());
+    zero_mysql::sync::Conn::new(opts)
+}
+
 #[test]
 fn datetime6_with_different_inputs() -> Result<()> {
     // Test how DATETIME(6) column handles ymd, ymd-hms, and ymd-hms-micro inputs
-    let mut conn = zero_mysql::sync::Conn::new(test_url().as_str())?;
+    let mut conn = conn_without_strict_mode()?;
 
     conn.query_drop(
         "CREATE TEMPORARY TABLE test_datetime6 (
@@ -91,9 +97,6 @@ fn datetime6_with_different_inputs() -> Result<()> {
             dt DATETIME(6)
         )",
     )?;
-
-    // Disable strict mode to allow zero dates
-    conn.query_drop("SET SESSION sql_mode = ''")?;
 
     // Insert with different formats
     conn.query_drop("INSERT INTO test_datetime6 (dt) VALUES ('0000-00-00 00:00:00')")?;
@@ -155,7 +158,7 @@ fn datetime6_with_different_inputs() -> Result<()> {
 #[test]
 fn datetime6_binary_protocol_insert() -> Result<()> {
     // Test binary protocol INSERT with prepared statements
-    let mut conn = zero_mysql::sync::Conn::new(test_url().as_str())?;
+    let mut conn = conn_without_strict_mode()?;
 
     conn.query_drop(
         "CREATE TEMPORARY TABLE test_datetime6_binary (
@@ -163,9 +166,6 @@ fn datetime6_binary_protocol_insert() -> Result<()> {
             dt DATETIME(6)
         )",
     )?;
-
-    // Disable strict mode to allow zero dates
-    conn.query_drop("SET SESSION sql_mode = ''")?;
 
     // Prepare INSERT statement (binary protocol)
     let mut insert_stmt = conn.prepare("INSERT INTO test_datetime6_binary (dt) VALUES (?)")?;

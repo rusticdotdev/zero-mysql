@@ -2,7 +2,7 @@ use crate::error::{Error, Result, eyre};
 use crate::protocol::primitive::{read_int_1, read_string_lenenc};
 use crate::protocol::response::OkPayloadBytes;
 
-pub(crate) const TRACK_CONN_STATE: &str = "session_track_schema = ON, session_track_system_variables = 'character_set_client,character_set_connection,character_set_results,session_track_schema'";
+pub(crate) const TRACK_CONN_STATE: &str = "session_track_schema = ON, session_track_system_variables = 'character_set_client,character_set_connection,character_set_results,session_track_schema,sql_mode'";
 
 const SESSION_TRACK_SYSTEM_VARIABLES: u8 = 0;
 const SESSION_TRACK_SCHEMA: u8 = 1;
@@ -10,6 +10,7 @@ const SESSION_TRACK_SCHEMA: u8 = 1;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConnState {
     pub(crate) db: Option<String>,
+    pub(crate) allows_sql_mode_change: bool,
 }
 
 impl ConnState {
@@ -24,7 +25,7 @@ impl ConnState {
                     while !data.is_empty() {
                         let (name, rest_of_data) = read_string_lenenc(data)?;
                         let (value, rest_of_data) = read_string_lenenc(rest_of_data)?;
-                        check_system_variable(to_str(name)?, to_str(value)?)?;
+                        self.check_system_variable(to_str(name)?, to_str(value)?)?;
                         data = rest_of_data;
                     }
                 }
@@ -37,18 +38,22 @@ impl ConnState {
         }
         Ok(())
     }
-}
 
-fn check_system_variable(name: &str, value: &str) -> Result<()> {
-    let required_value = match name {
-        "character_set_client" | "character_set_connection" | "character_set_results" => "utf8mb4",
-        "session_track_schema" => "ON",
-        _ => return Ok(()),
-    };
-    if value == required_value {
-        return Ok(());
+    fn check_system_variable(&self, name: &str, value: &str) -> Result<()> {
+        let required_value = match name {
+            "character_set_client" | "character_set_connection" | "character_set_results" => {
+                "utf8mb4"
+            }
+            "session_track_schema" => "ON",
+            "sql_mode" if self.allows_sql_mode_change => return Ok(()),
+            "sql_mode" => return Err(Error::Unsupported(format!("{name} = '{value}'"))),
+            _ => return Ok(()),
+        };
+        if value == required_value {
+            return Ok(());
+        }
+        Err(Error::Unsupported(format!("{name} = '{value}'")))
     }
-    Err(Error::Unsupported(format!("{name} = '{value}'")))
 }
 
 fn to_str(bytes: &[u8]) -> Result<&str> {
@@ -82,6 +87,18 @@ mod tests {
         check_eq!(conn_state.db.as_deref(), Some("a1"));
         update(&mut conn_state, b"\x01\x01\x00")?;
         check_eq!(conn_state.db, None);
+        Ok(())
+    }
+
+    #[test]
+    fn sql_mode_change_is_rejected_unless_allowed() -> Result<()> {
+        let session_state = b"\x00\x15\x08sql_mode\x0bANSI_QUOTES";
+        let mut conn_state = ConnState::default();
+        let result = update(&mut conn_state, session_state);
+        check!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
+
+        conn_state.allows_sql_mode_change = true;
+        update(&mut conn_state, session_state)?;
         Ok(())
     }
 

@@ -281,7 +281,7 @@ fn pool_reset_conn_restores_session() -> Result<(), Box<dyn std::error::Error>> 
 
     let mut first = pool.get()?;
     let first_id = first.connection_id();
-    first.query_drop("SET sql_mode = '', @init_test = 'changed'; USE information_schema")?;
+    first.query_drop("SET @init_test = 'changed'; USE information_schema")?;
     drop(first);
 
     let mut second = pool.get()?;
