@@ -109,9 +109,15 @@ impl Conn {
         #[cfg(feature = "tokio-tls")]
         let host = opts.host.clone();
 
+        #[cfg(unix)]
+        let is_secure_transport = matches!(conn_stream, Stream::Unix(_));
+        #[cfg(not(unix))]
+        let is_secure_transport = false;
+
         let mut handshake = Handshake::new(
             opts,
             cfg!(feature = "tokio-tls") && matches!(conn_stream, Stream::Tcp(_)),
+            is_secure_transport,
         )?;
 
         loop {

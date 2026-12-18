@@ -395,15 +395,20 @@ pub struct Handshake<'a> {
     capability_flags: Option<CapabilityFlags>,
     mariadb_capabilities: Option<MariadbCapabilityFlags>,
     /// Whether the driver can perform a TLS upgrade
-    tls_supported: bool,
+    client_can_upgrade_tls: bool,
+    is_secure_transport: bool,
     certificate_fingerprint: Option<[u8; 32]>,
 }
 
 impl<'a> Handshake<'a> {
     /// Create a new handshake state machine
     ///
-    /// `tls_supported` tells whether the driver can handle [`HandshakeAction::UpgradeTls`].
-    pub fn new(opts: &'a Opts, tls_supported: bool) -> Result<Self> {
+    /// `client_can_upgrade_tls` tells whether the driver can handle [`HandshakeAction::UpgradeTls`].
+    pub fn new(
+        opts: &'a Opts,
+        client_can_upgrade_tls: bool,
+        is_secure_transport: bool,
+    ) -> Result<Self> {
         Ok(Self {
             state: HandshakeState::Start,
             opts,
@@ -413,7 +418,8 @@ impl<'a> Handshake<'a> {
             next_sequence_id: 1,
             capability_flags: None,
             mariadb_capabilities: None,
-            tls_supported,
+            client_can_upgrade_tls,
+            is_secure_transport,
             certificate_fingerprint: None,
         })
     }
@@ -443,13 +449,13 @@ impl<'a> Handshake<'a> {
                     client_caps |= CapabilityFlags::CLIENT_CONNECT_WITH_DB;
                 }
                 let requires_tls = self.opts.tls_mode.requires_tls();
-                if requires_tls && !self.tls_supported {
+                if requires_tls && !self.client_can_upgrade_tls {
                     return Err(Error::InvalidOpts(
                         "TLS requested but the TLS feature is not enabled or the connection is not TCP"
                             .to_string(),
                     ));
                 }
-                if self.tls_supported {
+                if self.client_can_upgrade_tls {
                     client_caps |= CapabilityFlags::CLIENT_SSL;
                 }
 
@@ -526,6 +532,7 @@ impl<'a> Handshake<'a> {
 
             HandshakeState::WaitingTlsUpgrade => {
                 // TLS upgrade completed, now send handshake response
+                self.is_secure_transport = true;
                 self.write_handshake_response(buffer_set)?;
 
                 let seq = self.next_sequence_id;
@@ -868,12 +875,7 @@ impl<'a> Handshake<'a> {
                 Ok(HandshakeAction::ReadPacket(&mut buffer_set.read_buffer))
             }
             CachingSha2PasswordFastAuthResult::FullAuthRequired => {
-                let capability_flags = self
-                    .capability_flags
-                    .ok_or_else(|| Error::ProtocolBug(eyre!("capability_flags not set")))?;
-
-                if capability_flags.contains(CapabilityFlags::CLIENT_SSL) {
-                    // TLS is active — send cleartext password (null-terminated)
+                if self.is_secure_transport {
                     reject_nul_byte_in_opts(&self.password, "password")?;
                     let out = buffer_set.new_write_buffer();
                     out.extend_from_slice(self.password.as_bytes());
@@ -887,7 +889,6 @@ impl<'a> Handshake<'a> {
 
                     Ok(HandshakeAction::WritePacket { sequence_id: seq })
                 } else {
-                    // No TLS — request server's RSA public key
                     let out = buffer_set.new_write_buffer();
                     out.push(0x02);
 
@@ -980,7 +981,7 @@ mod tests {
             ..Opts::default()
         };
         let mut buffer_set = BufferSet::new();
-        let mut handshake = Handshake::new(&opts, false)?;
+        let mut handshake = Handshake::new(&opts, false, false)?;
         handshake.step(&mut buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
         handshake.step(&mut buffer_set)?;
@@ -1058,14 +1059,14 @@ mod tests {
 
     fn step_initial_handshake<'buf>(
         tls_mode: TlsMode,
-        tls_supported: bool,
+        client_can_upgrade_tls: bool,
         buffer_set: &'buf mut BufferSet,
     ) -> Result<HandshakeAction<'buf>> {
         let opts = Opts {
             tls_mode,
             ..Opts::default()
         };
-        let mut handshake = Handshake::new(&opts, tls_supported)?;
+        let mut handshake = Handshake::new(&opts, client_can_upgrade_tls, false)?;
         handshake.step(buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
         handshake.step(buffer_set)
@@ -1078,7 +1079,7 @@ mod tests {
             ..Opts::default()
         };
         let mut buffer_set = BufferSet::new();
-        let mut handshake = Handshake::new(&opts, false)?;
+        let mut handshake = Handshake::new(&opts, false, false)?;
         handshake.step(&mut buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
         handshake.step(&mut buffer_set)?;
@@ -1104,13 +1105,67 @@ mod tests {
     }
 
     #[test]
+    fn full_auth_on_secure_transport_sends_cleartext_password() -> crate::error::Result<()> {
+        let opts = Opts {
+            password: "pw".to_string(),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, false, true)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = [
+            &b"\xFEcaching_sha2_password\0"[..],
+            b"01234567890123456789\0",
+        ]
+        .concat();
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = vec![0x01, 0x04];
+        handshake.step(&mut buffer_set)?;
+        check_eq!(buffer_set.write_buffer_mut()[4..], *b"pw\0");
+        Ok(())
+    }
+
+    #[test]
+    fn full_auth_after_tls_upgrade_sends_cleartext_password() -> crate::error::Result<()> {
+        let opts = Opts {
+            password: "pw".to_string(),
+            ..Opts::default()
+        };
+        let mut buffer_set = BufferSet::new();
+        let mut handshake = Handshake::new(&opts, true, false)?;
+        handshake.step(&mut buffer_set)?;
+        buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
+        check!(matches!(
+            handshake.step(&mut buffer_set)?,
+            HandshakeAction::UpgradeTls { .. }
+        ));
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = [
+            &b"\xFEcaching_sha2_password\0"[..],
+            b"01234567890123456789\0",
+        ]
+        .concat();
+        handshake.step(&mut buffer_set)?;
+
+        buffer_set.read_buffer = vec![0x01, 0x04];
+        handshake.step(&mut buffer_set)?;
+        check_eq!(buffer_set.write_buffer_mut()[4..], *b"pw\0");
+        Ok(())
+    }
+
+    #[test]
     fn db_fails_when_server_lacks_connect_with_db() -> crate::error::Result<()> {
         let opts = Opts {
             db: Some("app".to_string()),
             ..Opts::default()
         };
         let mut buffer_set = BufferSet::new();
-        let mut handshake = Handshake::new(&opts, false)?;
+        let mut handshake = Handshake::new(&opts, false, false)?;
         handshake.step(&mut buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(
             SERVER_CAPABILITIES.difference(CapabilityFlags::CLIENT_CONNECT_WITH_DB),
@@ -1139,7 +1194,7 @@ mod tests {
             ),
         ] {
             let mut buffer_set = BufferSet::new();
-            let mut handshake = Handshake::new(&opts, false)?;
+            let mut handshake = Handshake::new(&opts, false, false)?;
             handshake.step(&mut buffer_set)?;
             buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
             let error = check_err!(handshake.step(&mut buffer_set));
@@ -1154,8 +1209,8 @@ mod tests {
             password: "se\0cret".to_string(),
             ..Opts::default()
         };
-        let mut handshake = Handshake::new(&opts, true)?;
-        handshake.capability_flags = Some(SERVER_CAPABILITIES);
+        let mut handshake = Handshake::new(&opts, true, false)?;
+        handshake.is_secure_transport = true;
         handshake.state = HandshakeState::WaitingFinalAuthResult { caching_sha2: true };
         let mut buffer_set = BufferSet::new();
         buffer_set.read_buffer = vec![0x01, 0x04];
@@ -1190,7 +1245,7 @@ mod tests {
             ..Opts::default()
         };
         let mut buffer_set = BufferSet::new();
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         handshake.step(&mut buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);
         handshake.step(&mut buffer_set)?;
@@ -1220,7 +1275,7 @@ mod tests {
             })),
             ..Opts::default()
         };
-        let error = check_err!(Handshake::new(&opts, false));
+        let error = check_err!(Handshake::new(&opts, false, false));
         check!(
             matches!(&error, Error::ClientSideAuth(message) if message == "vault unavailable"),
             "{error:?}"
@@ -1310,14 +1365,14 @@ mod tests {
     #[test]
     fn channel_binding_accepts_matching_certificate_digest() -> crate::error::Result<()> {
         let opts = channel_binding_opts("1234");
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         step_mariadb_login(&mut handshake, ok_packet_with_digest(CERTIFICATE_DIGEST))
     }
 
     #[test]
     fn channel_binding_rejects_mismatched_certificate_digest() -> crate::error::Result<()> {
         let opts = channel_binding_opts("1234");
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         let error = check_err!(step_mariadb_login(
             &mut handshake,
             ok_packet_with_digest(&[b'0'; 64])
@@ -1330,7 +1385,7 @@ mod tests {
     #[test]
     fn channel_binding_rejects_missing_certificate_digest() -> crate::error::Result<()> {
         let opts = channel_binding_opts("1234");
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         let error = check_err!(step_mariadb_login(
             &mut handshake,
             vec![0x00, 0, 0, 2, 0, 0, 0]
@@ -1342,7 +1397,7 @@ mod tests {
     #[test]
     fn channel_binding_rejects_caching_sha2_password() -> crate::error::Result<()> {
         let opts = channel_binding_opts("1234");
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         let error = check_err!(step_mariadb_login(
             &mut handshake,
             [
@@ -1358,7 +1413,7 @@ mod tests {
     #[test]
     fn channel_binding_rejects_empty_password() -> crate::error::Result<()> {
         let opts = channel_binding_opts("");
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         let error = check_err!(step_mariadb_login(&mut handshake, Vec::new()));
         check!(matches!(error, Error::InvalidOpts(_)), "{error:?}");
         Ok(())
@@ -1367,7 +1422,7 @@ mod tests {
     #[test]
     fn channel_binding_rejects_mysql() -> crate::error::Result<()> {
         let opts = channel_binding_opts("1234");
-        let mut handshake = Handshake::new(&opts, true)?;
+        let mut handshake = Handshake::new(&opts, true, false)?;
         let mut buffer_set = BufferSet::new();
         handshake.step(&mut buffer_set)?;
         buffer_set.initial_handshake = initial_handshake_packet(SERVER_CAPABILITIES, 0);

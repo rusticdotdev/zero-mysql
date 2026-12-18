@@ -105,8 +105,11 @@ impl Conn {
         #[cfg(feature = "compio-tls")]
         let host = opts.host.clone();
 
-        let mut handshake =
-            Handshake::new(opts, cfg!(feature = "compio-tls") && conn_stream.is_tcp())?;
+        let mut handshake = Handshake::new(
+            opts,
+            cfg!(feature = "compio-tls") && conn_stream.is_tcp(),
+            conn_stream.is_unix_socket(),
+        )?;
 
         loop {
             match handshake.step(&mut buffer_set)? {

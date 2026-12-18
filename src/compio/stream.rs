@@ -110,6 +110,17 @@ impl Stream {
         matches!(self.inner, StreamInner::Tcp(_))
     }
 
+    pub(crate) fn is_unix_socket(&self) -> bool {
+        #[cfg(unix)]
+        {
+            matches!(self.inner, StreamInner::Unix(_))
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
     // --- Buffered read internals ---
 
     fn available(&self) -> usize {
