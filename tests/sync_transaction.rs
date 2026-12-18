@@ -232,3 +232,22 @@ fn transaction_not_in_transaction_after_implicit_rollback() -> Result<(), Error>
     check!(!conn.in_transaction());
     Ok(())
 }
+
+#[test]
+#[expect(clippy::panic, clippy::panic_in_result_fn)]
+fn transaction_closure_panic_marks_connection_broken() -> Result<(), Error> {
+    let mut conn = get_conn()?;
+
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        conn.transaction::<_, ()>(|conn, _tx| {
+            conn.query_drop("SELECT 1")?;
+            panic!("intentional panic");
+        })
+    }));
+
+    check!(panicked.is_err());
+    check!(conn.is_broken());
+    let result = conn.query_drop("SELECT 1");
+    check!(matches!(result, Err(Error::ConnectionBroken)));
+    Ok(())
+}

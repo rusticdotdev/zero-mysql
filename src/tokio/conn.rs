@@ -594,7 +594,10 @@ impl Conn {
         }
 
         let tx = super::transaction::Transaction::new(self.connection_id());
-        let result = f(self, tx).await;
+        let mut guard = self.mark_broken_on_drop()?;
+        let conn: &mut Self = &mut guard;
+        let result = f(conn, tx).await;
+        std::mem::DropGuard::dismiss(guard);
 
         // If no explicit commit/rollback was called, commit on Ok, rollback on Err
         if self.in_transaction {
