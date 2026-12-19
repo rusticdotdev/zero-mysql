@@ -9,17 +9,15 @@ Python binding: [pyro-mysql](https://github.com/rusticdotdev/pyro-mysql/)
 ## Feature Flags
 
 - `derive` (default): `#[derive(FromRow)]` and `#[derive(RefFromRow)]` macros
-- `sync` (default): synchronous API
-- `tokio` (default): asynchronous API
-- `compio`: asynchronous API using compio (experimental)
-- `sync-tls`: TLS support for synchronous API (experimental)
-- `tokio-tls`: TLS support for tokio (experimental)
-- `compio-tls`: TLS support for compio (experimental)
 - `diesel`: Diesel support (experimental)
 
-TLS flags use `rustls` with the platform certificate verifier.
-To trust a private CA or present a client certificate, set `Opts::tls_config`
-to a `rustls::ClientConfig` built with the re-exported `zero_mysql::rustls`.
+Runtimes:
+- `sync` (default): Synchronous API
+- `sync-tls`: TLS support for synchronous API
+- `tokio` (default): Asynchronous API
+- `tokio-tls`: TLS support for tokio
+- `compio`: asynchronous API using compio (experimental)
+- `compio-tls`: TLS support for compio (experimental)
 
 [External type supports](https://rusticdotdev.github.io/zero-mysql/datatype.html#feature-gated-types):
 - `with-jiff` - Support [jiff](https://crates.io/crates/jiff) date/time types
