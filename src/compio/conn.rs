@@ -160,7 +160,8 @@ impl Conn {
             },
         };
 
-        let mut init_sql = format!("SET {TRACK_CONN_STATE}");
+        // HandshakeResponse includes collation=utf8mb4_general_ci. `SET NAMES utf8mb4` resets the collation to the server default.
+        let mut init_sql = format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}");
         // Execute init command if specified
         if let Some(init_command) = &opts.init_command {
             init_sql.push_str("; ");

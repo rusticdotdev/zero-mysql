@@ -73,6 +73,18 @@ async fn reset_keeps_the_current_database() -> Result<(), Error> {
 }
 
 #[tokio::test]
+async fn reset_keeps_the_connection_collation() -> Result<(), Error> {
+    let mut conn = Conn::new(get_opts()?).await?;
+    let sql = "SELECT @@collation_connection";
+    let before: Option<(String,)> = conn.exec_first(sql, ()).await?;
+    conn.reset().await?;
+    let after: Option<(String,)> = conn.exec_first(sql, ()).await?;
+    check!(before.is_some());
+    check_eq!(before, after);
+    Ok(())
+}
+
+#[tokio::test]
 async fn init_command_can_set_sql_mode() -> Result<(), Error> {
     let mut opts = get_opts()?;
     opts.init_command = Some("SET sql_mode = 'ANSI_QUOTES'".to_string());

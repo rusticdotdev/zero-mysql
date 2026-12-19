@@ -72,6 +72,18 @@ fn reset_keeps_the_current_database() -> Result<(), Error> {
 }
 
 #[test]
+fn reset_keeps_the_connection_collation() -> Result<(), Error> {
+    let mut conn = Conn::new(get_opts()?)?;
+    let sql = "SELECT @@collation_connection";
+    let before: Option<(String,)> = conn.exec_first(sql, ())?;
+    conn.reset()?;
+    let after: Option<(String,)> = conn.exec_first(sql, ())?;
+    check!(before.is_some());
+    check_eq!(before, after);
+    Ok(())
+}
+
+#[test]
 fn init_command_can_set_sql_mode() -> Result<(), Error> {
     let mut opts = get_opts()?;
     opts.init_command = Some("SET sql_mode = 'ANSI_QUOTES'".to_string());
