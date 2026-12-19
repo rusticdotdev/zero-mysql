@@ -11,7 +11,6 @@ use crate::conn_state::ConnState;
 use crate::error::{Error, Result};
 
 pub use column_definition::ColumnDefinition;
-pub use column_definition::ColumnDefinitionBytes;
 pub use column_definition::ColumnDefinitionTail;
 pub use column_definition::ColumnDefinitions;
 

@@ -4,9 +4,9 @@ struct AffectedRowsRecorder {
 }
 
 impl BinaryResultSetHandler for AffectedRowsRecorder {
-    fn no_result_set(&mut self, ok: OkPayloadBytes) -> Result<(), Error> {
+    fn no_result_set(&mut self, ok: &OkPayload<'_>) -> Result<(), Error> {
         self.affected_rows
-            .push(OkPayload::try_from(ok)?.affected_rows);
+            .push(ok.affected_rows);
         Ok(())
     }
 
@@ -18,7 +18,7 @@ impl BinaryResultSetHandler for AffectedRowsRecorder {
         Ok(())
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> Result<(), Error> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> Result<(), Error> {
         Ok(())
     }
 }

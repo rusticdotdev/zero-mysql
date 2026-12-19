@@ -1,7 +1,7 @@
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use zero_mysql::protocol::BinaryRowPayload;
 use zero_mysql::protocol::command::ColumnDefinition;
-use zero_mysql::protocol::response::OkPayloadBytes;
+use zero_mysql::protocol::response::OkPayload;
 use zero_mysql::protocol::r#trait::BinaryResultSetHandler;
 use zero_mysql::raw::parse_value;
 use zero_mysql::sync::Conn;
@@ -57,7 +57,7 @@ impl UsersHandler {
 
 impl BinaryResultSetHandler for UsersHandler {
     #[inline(always)]
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> zero_mysql::error::Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> zero_mysql::error::Result<()> {
         Ok(())
     }
 
@@ -113,7 +113,7 @@ impl BinaryResultSetHandler for UsersHandler {
     }
 
     #[inline(always)]
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> zero_mysql::error::Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> zero_mysql::error::Result<()> {
         Ok(())
     }
 }
@@ -132,7 +132,7 @@ impl UserPostHandler {
 }
 
 impl BinaryResultSetHandler for UserPostHandler {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> zero_mysql::error::Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> zero_mysql::error::Result<()> {
         Ok(())
     }
 
@@ -216,7 +216,7 @@ impl BinaryResultSetHandler for UserPostHandler {
         Ok(())
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> zero_mysql::error::Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> zero_mysql::error::Result<()> {
         Ok(())
     }
 }

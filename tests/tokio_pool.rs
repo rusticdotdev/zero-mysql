@@ -171,7 +171,7 @@ async fn pool_reset_conn() -> Result<(), Box<dyn std::error::Error>> {
         impl zero_mysql::protocol::r#trait::TextResultSetHandler for VarHandler {
             fn no_result_set(
                 &mut self,
-                _: zero_mysql::protocol::response::OkPayloadBytes,
+                _: &zero_mysql::protocol::response::OkPayload<'_>,
             ) -> zero_mysql::error::Result<()> {
                 Ok(())
             }
@@ -183,7 +183,7 @@ async fn pool_reset_conn() -> Result<(), Box<dyn std::error::Error>> {
             }
             fn resultset_end(
                 &mut self,
-                _: zero_mysql::protocol::response::OkPayloadBytes,
+                _: &zero_mysql::protocol::response::OkPayload<'_>,
             ) -> zero_mysql::error::Result<()> {
                 Ok(())
             }

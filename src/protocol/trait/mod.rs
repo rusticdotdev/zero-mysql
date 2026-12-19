@@ -2,7 +2,7 @@ pub mod param;
 
 use crate::error::Result;
 use crate::protocol::command::ColumnDefinition;
-use crate::protocol::response::OkPayloadBytes;
+use crate::protocol::response::OkPayload;
 use crate::protocol::{BinaryRowPayload, TextRowPayload};
 
 /// Trait for decoding a single row from raw bytes
@@ -25,18 +25,18 @@ pub trait RowDecoder<'a> {
 
 /// Trait that defines event callbacks for binary protocol result sets
 pub trait BinaryResultSetHandler {
-    fn no_result_set(&mut self, ok: OkPayloadBytes) -> Result<()>;
+    fn no_result_set(&mut self, ok: &OkPayload<'_>) -> Result<()>;
     fn resultset_start(&mut self, cols: &[ColumnDefinition<'_>]) -> Result<()>;
     fn row(&mut self, cols: &[ColumnDefinition<'_>], row: BinaryRowPayload<'_>) -> Result<()>;
-    fn resultset_end(&mut self, eof: OkPayloadBytes) -> Result<()>;
+    fn resultset_end(&mut self, eof: &OkPayload<'_>) -> Result<()>;
 }
 
 /// Trait that defines event callbacks for text protocol result sets
 pub trait TextResultSetHandler {
-    fn no_result_set(&mut self, ok: OkPayloadBytes) -> Result<()>;
+    fn no_result_set(&mut self, ok: &OkPayload<'_>) -> Result<()>;
     fn resultset_start(&mut self, cols: &[ColumnDefinition<'_>]) -> Result<()>;
     fn row(&mut self, cols: &[ColumnDefinition<'_>], row: TextRowPayload<'_>) -> Result<()>;
-    fn resultset_end(&mut self, eof: OkPayloadBytes) -> Result<()>;
+    fn resultset_end(&mut self, eof: &OkPayload<'_>) -> Result<()>;
 }
 
 #[cfg(test)]

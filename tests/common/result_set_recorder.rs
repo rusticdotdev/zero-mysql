@@ -4,7 +4,7 @@ struct ResultSetRecorder {
 }
 
 impl BinaryResultSetHandler for ResultSetRecorder {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> Result<(), Error> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> Result<(), Error> {
         Ok(())
     }
 
@@ -24,7 +24,7 @@ impl BinaryResultSetHandler for ResultSetRecorder {
         Ok(())
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> Result<(), Error> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> Result<(), Error> {
         Ok(())
     }
 }

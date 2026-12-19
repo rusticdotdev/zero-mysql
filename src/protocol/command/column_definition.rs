@@ -6,23 +6,7 @@ use zerocopy::{FromBytes, Immutable, KnownLayout};
 
 /// Represents a payload part of a column definition packet
 #[derive(Debug, Clone, Copy)]
-pub struct ColumnDefinitionBytes<'a>(pub &'a [u8]);
-
-impl<'a> ColumnDefinitionBytes<'a> {
-    /// Get a reference to the fixed-size tail of the column definition
-    ///
-    /// The tail is always the last 12 bytes of the column definition packet
-    pub fn tail(&self) -> Result<&'a ColumnDefinitionTail> {
-        if self.0.len() < 12 {
-            return Err(Error::ProtocolBug(eyre!(
-                "column definition too short: {} < 12",
-                self.0.len()
-            )));
-        }
-        let tail_bytes = &self.0[self.0.len() - 12..];
-        Ok(ColumnDefinitionTail::ref_from_bytes(tail_bytes)?)
-    }
-}
+pub(crate) struct ColumnDefinitionBytes<'a>(pub &'a [u8]);
 
 /// The column definition parsed from `ColumnDefinitionBytes`
 #[derive(Debug, Clone)]

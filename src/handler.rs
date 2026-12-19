@@ -1,6 +1,6 @@
 use crate::error::Result;
 use crate::protocol::command::ColumnDefinition;
-use crate::protocol::response::{OkPayload, OkPayloadBytes};
+use crate::protocol::response::OkPayload;
 use crate::protocol::r#trait::{BinaryResultSetHandler, TextResultSetHandler};
 use crate::protocol::{BinaryRowPayload, TextRowPayload};
 use crate::raw::FromRow;
@@ -28,10 +28,9 @@ impl DropHandler {
 }
 
 impl BinaryResultSetHandler for DropHandler {
-    fn no_result_set(&mut self, ok: OkPayloadBytes) -> Result<()> {
-        let payload = OkPayload::try_from(ok)?;
-        self.affected_rows = payload.affected_rows;
-        self.last_insert_id = payload.last_insert_id;
+    fn no_result_set(&mut self, ok: &OkPayload<'_>) -> Result<()> {
+        self.affected_rows = ok.affected_rows;
+        self.last_insert_id = ok.last_insert_id;
         Ok(())
     }
 
@@ -43,19 +42,17 @@ impl BinaryResultSetHandler for DropHandler {
         Ok(())
     }
 
-    fn resultset_end(&mut self, eof: OkPayloadBytes) -> Result<()> {
-        let payload = OkPayload::try_from(eof)?;
-        self.affected_rows = payload.affected_rows;
-        self.last_insert_id = payload.last_insert_id;
+    fn resultset_end(&mut self, eof: &OkPayload<'_>) -> Result<()> {
+        self.affected_rows = eof.affected_rows;
+        self.last_insert_id = eof.last_insert_id;
         Ok(())
     }
 }
 
 impl TextResultSetHandler for DropHandler {
-    fn no_result_set(&mut self, ok: OkPayloadBytes) -> Result<()> {
-        let payload = OkPayload::try_from(ok)?;
-        self.affected_rows = payload.affected_rows;
-        self.last_insert_id = payload.last_insert_id;
+    fn no_result_set(&mut self, ok: &OkPayload<'_>) -> Result<()> {
+        self.affected_rows = ok.affected_rows;
+        self.last_insert_id = ok.last_insert_id;
         Ok(())
     }
 
@@ -67,10 +64,9 @@ impl TextResultSetHandler for DropHandler {
         Ok(())
     }
 
-    fn resultset_end(&mut self, eof: OkPayloadBytes) -> Result<()> {
-        let payload = OkPayload::try_from(eof)?;
-        self.affected_rows = payload.affected_rows;
-        self.last_insert_id = payload.last_insert_id;
+    fn resultset_end(&mut self, eof: &OkPayload<'_>) -> Result<()> {
+        self.affected_rows = eof.affected_rows;
+        self.last_insert_id = eof.last_insert_id;
         Ok(())
     }
 }
@@ -91,7 +87,7 @@ impl<Row> FirstHandler<Row> {
 }
 
 impl<Row: for<'buf> FromRow<'buf>> BinaryResultSetHandler for FirstHandler<Row> {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 
@@ -106,7 +102,7 @@ impl<Row: for<'buf> FromRow<'buf>> BinaryResultSetHandler for FirstHandler<Row> 
         Ok(())
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 }
@@ -137,10 +133,9 @@ impl<Row> CollectHandler<Row> {
 }
 
 impl<Row: for<'buf> FromRow<'buf>> BinaryResultSetHandler for CollectHandler<Row> {
-    fn no_result_set(&mut self, ok: OkPayloadBytes) -> Result<()> {
-        let payload = OkPayload::try_from(ok)?;
-        self.affected_rows = payload.affected_rows;
-        self.last_insert_id = payload.last_insert_id;
+    fn no_result_set(&mut self, ok: &OkPayload<'_>) -> Result<()> {
+        self.affected_rows = ok.affected_rows;
+        self.last_insert_id = ok.last_insert_id;
         Ok(())
     }
 
@@ -153,10 +148,9 @@ impl<Row: for<'buf> FromRow<'buf>> BinaryResultSetHandler for CollectHandler<Row
         Ok(())
     }
 
-    fn resultset_end(&mut self, eof: OkPayloadBytes) -> Result<()> {
-        let payload = OkPayload::try_from(eof)?;
-        self.affected_rows = payload.affected_rows;
-        self.last_insert_id = payload.last_insert_id;
+    fn resultset_end(&mut self, eof: &OkPayload<'_>) -> Result<()> {
+        self.affected_rows = eof.affected_rows;
+        self.last_insert_id = eof.last_insert_id;
         Ok(())
     }
 }
@@ -183,7 +177,7 @@ where
     Row: for<'buf> FromRow<'buf>,
     F: FnMut(Row) -> Result<()>,
 {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 
@@ -196,7 +190,7 @@ where
         (self.f)(parsed)
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 }
@@ -231,7 +225,7 @@ where
     Row: for<'buf> crate::ref_row::RefFromRow<'buf>,
     F: for<'buf> FnMut(&'buf Row) -> Result<()>,
 {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 
@@ -244,7 +238,7 @@ where
         (self.f)(parsed)
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 }

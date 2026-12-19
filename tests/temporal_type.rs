@@ -6,7 +6,7 @@
 use zero_mysql::error::Result;
 use zero_mysql::protocol::BinaryRowPayload;
 use zero_mysql::protocol::command::ColumnDefinition;
-use zero_mysql::protocol::response::OkPayloadBytes;
+use zero_mysql::protocol::response::OkPayload;
 use zero_mysql::protocol::r#trait::BinaryResultSetHandler;
 use zero_mysql::raw::parse_value;
 use zero_mysql::value::Value;
@@ -35,7 +35,7 @@ impl DatetimeTypeCollector {
 }
 
 impl BinaryResultSetHandler for DatetimeTypeCollector {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 
@@ -70,7 +70,7 @@ impl BinaryResultSetHandler for DatetimeTypeCollector {
         Ok(())
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> Result<()> {
         Ok(())
     }
 }

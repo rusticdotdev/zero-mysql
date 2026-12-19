@@ -10,7 +10,7 @@ use crate::error::eyre;
 use crate::protocol::BinaryRowPayload;
 use crate::protocol::command::ColumnDefinition;
 use crate::protocol::primitive::read_string_lenenc;
-use crate::protocol::response::OkPayloadBytes;
+use crate::protocol::response::OkPayload;
 use crate::protocol::r#trait::BinaryResultSetHandler;
 
 use super::row::ZeroMysqlRow;
@@ -286,7 +286,7 @@ fn mysql_time_to_bytes(time: &MysqlTime) -> Vec<u8> {
 }
 
 impl BinaryResultSetHandler for CollectRawHandler {
-    fn no_result_set(&mut self, _ok: OkPayloadBytes) -> crate::error::Result<()> {
+    fn no_result_set(&mut self, _ok: &OkPayload<'_>) -> crate::error::Result<()> {
         Ok(())
     }
 
@@ -398,7 +398,7 @@ impl BinaryResultSetHandler for CollectRawHandler {
         Ok(())
     }
 
-    fn resultset_end(&mut self, _eof: OkPayloadBytes) -> crate::error::Result<()> {
+    fn resultset_end(&mut self, _eof: &OkPayload<'_>) -> crate::error::Result<()> {
         Ok(())
     }
 }

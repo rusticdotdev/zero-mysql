@@ -21,7 +21,7 @@ pub fn write_query(out: &mut Vec<u8>, sql: &str) {
 /// - 0x00: OK packet (query succeeded without result set)
 /// - 0xFB: LOCAL INFILE packet (not yet supported)
 /// - Otherwise: Result set (first byte is column count as length-encoded integer)
-pub fn read_query_response(payload: &[u8]) -> Result<QueryResponse<'_>> {
+pub(crate) fn read_query_response(payload: &[u8]) -> Result<QueryResponse<'_>> {
     if payload.is_empty() {
         return Err(Error::ProtocolBug(eyre!(
             "read_query_response: empty payload"
@@ -43,7 +43,7 @@ pub fn read_query_response(payload: &[u8]) -> Result<QueryResponse<'_>> {
 
 /// Query response variants
 #[derive(Debug)]
-pub enum QueryResponse<'a> {
+pub(crate) enum QueryResponse<'a> {
     Ok(OkPayloadBytes<'a>),
     ResultSet { column_count: u64 },
 }
@@ -130,7 +130,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
                         conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
-                            self.handler.no_result_set(ok_bytes)
+                            self.handler.no_result_set(&ok_payload)
                         });
 
                         // Check if there are more results to come
@@ -187,7 +187,7 @@ impl<H: TextResultSetHandler> StateMachine for Query<'_, H> {
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
                         conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
-                            self.handler.resultset_end(ok_bytes)
+                            self.handler.resultset_end(&ok_payload)
                         });
 
                         // Check if there are more results to come

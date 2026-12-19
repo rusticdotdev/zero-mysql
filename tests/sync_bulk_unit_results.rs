@@ -3,7 +3,7 @@ use zero_mysql::error::Error;
 use zero_mysql::protocol::BinaryRowPayload;
 use zero_mysql::protocol::command::ColumnDefinition;
 use zero_mysql::protocol::command::bulk_exec::BulkFlags;
-use zero_mysql::protocol::response::OkPayloadBytes;
+use zero_mysql::protocol::response::OkPayload;
 use zero_mysql::protocol::r#trait::BinaryResultSetHandler;
 use zero_mysql::sync::Conn;
 

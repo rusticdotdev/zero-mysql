@@ -2,7 +2,7 @@ use std::env;
 use zero_mysql::error::Error;
 use zero_mysql::protocol::TextRowPayload;
 use zero_mysql::protocol::command::ColumnDefinition;
-use zero_mysql::protocol::response::OkPayloadBytes;
+use zero_mysql::protocol::response::OkPayload;
 use zero_mysql::protocol::r#trait::TextResultSetHandler;
 use zero_mysql::sync::Conn;
 
@@ -13,7 +13,7 @@ include!("common/check_eq.rs");
 struct RowPayloadLengths(Vec<usize>);
 
 impl TextResultSetHandler for RowPayloadLengths {
-    fn no_result_set(&mut self, _: OkPayloadBytes) -> Result<(), Error> {
+    fn no_result_set(&mut self, _: &OkPayload<'_>) -> Result<(), Error> {
         Ok(())
     }
     fn resultset_start(&mut self, _: &[ColumnDefinition<'_>]) -> Result<(), Error> {
@@ -23,7 +23,7 @@ impl TextResultSetHandler for RowPayloadLengths {
         self.0.push(row.0.len());
         Ok(())
     }
-    fn resultset_end(&mut self, _: OkPayloadBytes) -> Result<(), Error> {
+    fn resultset_end(&mut self, _: &OkPayload<'_>) -> Result<(), Error> {
         Ok(())
     }
 }

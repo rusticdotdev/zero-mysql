@@ -61,7 +61,7 @@ pub fn write_bulk_execute<P: BulkParamsSet>(
     Ok(())
 }
 
-pub fn read_bulk_execute_response(
+pub(crate) fn read_bulk_execute_response(
     payload: &[u8],
     cache_metadata: bool,
 ) -> Result<BulkExecuteResponse<'_>> {
@@ -99,7 +99,7 @@ pub fn read_bulk_execute_response(
 }
 
 #[derive(Debug)]
-pub enum BulkExecuteResponse<'a> {
+pub(crate) enum BulkExecuteResponse<'a> {
     Ok(OkPayloadBytes<'a>),
     ResultSet {
         column_count: u64,
@@ -169,7 +169,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
                         conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
-                            self.handler.no_result_set(ok_bytes)
+                            self.handler.no_result_set(&ok_payload)
                         });
 
                         if ok_payload
@@ -261,7 +261,7 @@ impl<H: BinaryResultSetHandler> StateMachine for BulkExec<'_, '_, H> {
                         let ok_payload = OkPayload::try_from(eof_bytes)?;
                         conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
-                            self.handler.resultset_end(eof_bytes)
+                            self.handler.resultset_end(&ok_payload)
                         });
                         self.is_first_result_set = false;
 

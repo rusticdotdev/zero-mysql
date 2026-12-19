@@ -3,7 +3,8 @@ use std::mem::{align_of, size_of};
 use zerocopy::FromBytes;
 
 use crate::constant::{ColumnFlags, ColumnType};
-use crate::protocol::command::{ColumnDefinition, ColumnDefinitionBytes, ColumnDefinitionTail};
+use crate::protocol::command::column_definition::ColumnDefinitionBytes;
+use crate::protocol::command::{ColumnDefinition, ColumnDefinitionTail};
 use crate::test_macros::{check, check_eq, check_err};
 
 #[test]
@@ -111,44 +112,6 @@ fn column_definition_tail_invalid_column_type() -> crate::error::Result<()> {
 
     // Should error on unknown column type
     let result = tail.column_type();
-    let _err = check_err!(result);
-    Ok(())
-}
-
-#[test]
-fn column_definition_bytes() -> crate::error::Result<()> {
-    // Simulate a minimal column definition packet with just the tail
-    // In reality, there would be variable-length strings before the tail
-    let data: &[u8; 12] = &[
-        0x21, 0x00, // charset = 33 (utf8)
-        0xFF, 0x00, 0x00, 0x00, // column_length = 255
-        0x01, // column_type = 1 (TINYINT)
-        0x21, 0x00, // flags = 0x0021 (NOT_NULL_FLAG | UNSIGNED_FLAG)
-        0x00, // decimals = 0
-        0x00, 0x00, // reserved = 0
-    ];
-
-    let col_bytes = ColumnDefinitionBytes(data);
-    let tail = col_bytes.tail()?;
-
-    check_eq!(tail.charset(), 33);
-    check_eq!(tail.column_length(), 255);
-
-    let flags = tail.flags()?;
-    check!(flags.contains(ColumnFlags::NOT_NULL_FLAG));
-    check!(flags.contains(ColumnFlags::UNSIGNED_FLAG));
-
-    let col_type = tail.column_type()?;
-    check_eq!(col_type, ColumnType::MYSQL_TYPE_TINY);
-    Ok(())
-}
-
-#[test]
-fn column_definition_bytes_too_short() -> crate::error::Result<()> {
-    // Test with data that's too short
-    let data: &[u8; 8] = &[0; 8];
-    let col_bytes = ColumnDefinitionBytes(data);
-    let result = col_bytes.tail();
     let _err = check_err!(result);
     Ok(())
 }

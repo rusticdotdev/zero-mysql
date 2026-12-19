@@ -6,7 +6,7 @@ use zerocopy::{FromBytes, Immutable, KnownLayout};
 
 /// The payload part of OK packet
 #[derive(Debug, Clone, Copy)]
-pub struct OkPayloadBytes<'a>(pub &'a [u8]);
+pub(crate) struct OkPayloadBytes<'a>(pub &'a [u8]);
 
 impl<'a> OkPayloadBytes<'a> {
     pub fn assert_eof(&self) -> Result<()> {
@@ -18,10 +18,6 @@ impl<'a> OkPayloadBytes<'a> {
                 self.0[0]
             )))
         }
-    }
-
-    pub fn bytes(&self) -> &[u8] {
-        self.0
     }
 }
 
@@ -78,7 +74,7 @@ impl<'a> TryFrom<OkPayloadBytes<'a>> for OkPayload<'a> {
 }
 
 #[derive(Debug)]
-pub struct ErrPayloadBytes<'a>(pub &'a [u8]);
+pub(crate) struct ErrPayloadBytes<'a>(pub &'a [u8]);
 
 /// The ERR packet parsed from ErrPayloadBytes
 #[derive(Debug, Clone, thiserror::Error)]

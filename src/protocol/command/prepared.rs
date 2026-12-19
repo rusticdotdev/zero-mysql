@@ -90,7 +90,10 @@ pub fn write_execute<P: Params>(out: &mut Vec<u8>, statement_id: u32, params: P)
 
 /// Read COM_STMT_EXECUTE response
 /// This can be either an OK packet or a result set
-pub fn read_execute_response(payload: &[u8], cache_metadata: bool) -> Result<ExecuteResponse<'_>> {
+pub(crate) fn read_execute_response(
+    payload: &[u8],
+    cache_metadata: bool,
+) -> Result<ExecuteResponse<'_>> {
     if payload.is_empty() {
         return Err(Error::ProtocolBug(eyre!(
             "read_execute_response: empty payload"
@@ -126,7 +129,7 @@ pub fn read_execute_response(payload: &[u8], cache_metadata: bool) -> Result<Exe
 
 /// Execute response variants
 #[derive(Debug)]
-pub enum ExecuteResponse<'a> {
+pub(crate) enum ExecuteResponse<'a> {
     Ok(OkPayloadBytes<'a>),
     ResultSet {
         column_count: u64,
@@ -241,7 +244,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
                         conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
-                            self.handler.no_result_set(ok_bytes)
+                            self.handler.no_result_set(&ok_payload)
                         });
 
                         // Check if there are more results to come
@@ -329,7 +332,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         let ok_payload = OkPayload::try_from(eof_bytes)?;
                         conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
-                            self.handler.resultset_end(eof_bytes)
+                            self.handler.resultset_end(&ok_payload)
                         });
 
                         // Check if there are more results to come
