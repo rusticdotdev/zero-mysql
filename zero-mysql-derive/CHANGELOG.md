@@ -1,5 +1,15 @@
 # Changelog
 
+## [v0.4.0](https://github.com/rusticdotdev/zero-mysql/compare/derive-v0.3.0...derive-v0.4.0) - 2026-12-19
+
+### <!-- 1 -->Bug fixes
+- MaybeUninit memory leak in #[derive(FromRow)]
+- [**breaking**] reject duplicate columns in #[derive(FromRow)]
+- accept raw identifier and _set-suffixed field names in #[derive(FromRow)]
+
+### <!-- 9 -->Other
+- [**breaking**] refactor!: classify Error by the nature of the failure
+
 ## [v0.3.0](https://github.com/rusticdotdev/zero-mysql/compare/derive-v0.2.0...derive-v0.3.0) - 2026-11-21
 
 ### <!-- 1 -->Bug fixes

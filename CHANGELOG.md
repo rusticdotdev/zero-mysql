@@ -1,5 +1,50 @@
 # Changelog
 
+## [v0.8.0](https://github.com/rusticdotdev/zero-mysql/compare/v0.7.0...v0.8.0) - 2026-12-19
+
+### <!-- 0 -->New features
+- `Pool::get` now retries and make new connections when the existing connection is dead
+- Add `Conn::close_statement`
+- Add `Opts::client_timeout`
+- `Conn::exec_*` now accepts unprepared SQL strings. They are prepared in the LRU cache
+- `TlsMode` is refactored to a new set of modes
+- Add `Opts::password_fn`
+- Add `BufferPool::soft_buffer_cap`
+
+### <!-- 1 -->Bug fixes
+#### Reject unsupported modes
+- reject sql_mode changes outside init_command
+- reject session charsets other than utf8mb4
+- reject years MySQL cannot represent instead of sending year 0
+
+#### Auth fix
+- fix AuthSwitchRequests handling
+- fix an empty password handling
+- fix a special case of cleartext password + Unix socket
+
+#### Graceful handling
+- mark the connection broken when a transaction closure is cancelled or panics
+- keep the connection usable after decode, closure and server errors
+- reject NUL bytes in user, db and password
+- return server errors from ping and reset
+- strip brackets from IPv6 hosts in URLs
+- return decode errors from exec_first
+- restore utf8mb4 and rerun init_command after connection reset
+- read text rows whose first column is 16 MiB or larger instead of treating them as EOF
+- reject prepared statements from another connection and wrong parameter counts
+- gracefully close a connection by sending COM_QUIT
+- correctly handle a special error case where an ERR packet lacks SQLSTATE
+
+#### Other bug fixes
+- The client capability correctly excludes CLIENT_COMPRESS and CLIENT_LOCAL_FILES which are unimplemented yet
+- fix a bug where bulk insert was using DropHandle instead of the given handler
+- MaybeUninit memory leak in #[derive(FromRow)]
+- [**breaking**] remove upgrade_to_unix_socket
+- mark the connection broken when an operation stops mid-response
+
+### <!-- 3 -->Documentation
+- move wire protocol link to user guide references
+
 ## [v0.7.0](https://github.com/rusticdotdev/zero-mysql/compare/v0.6.0...v0.7.0) - 2026-11-21
 
 ### Breaking Changes
