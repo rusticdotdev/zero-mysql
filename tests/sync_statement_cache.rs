@@ -135,6 +135,31 @@ fn statements_stay_cached_per_database() -> Result<(), Error> {
 }
 
 #[test]
+fn cached_sql_follows_the_current_sql_mode() -> Result<(), Error> {
+    let mut conn = get_conn(100)?;
+    let sql = "SELECT CAST(1 || 0 AS CHAR)";
+    for (sql_mode, result) in [("", "1"), ("PIPES_AS_CONCAT", "10"), ("", "1")] {
+        conn.query_drop(&format!("SET sql_mode = '{sql_mode}'"))?;
+        check_eq!(conn.exec_first(sql, ())?, Some((result.to_string(),)));
+    }
+    Ok(())
+}
+
+#[test]
+fn sql_mode_change_closes_cached_statements() -> Result<(), Error> {
+    let mut conn = get_conn(100)?;
+    conn.exec_drop("SELECT 1", ())?;
+    conn.exec_drop("SELECT 2", ())?;
+    let before = count_statements(&mut conn)?;
+    conn.query_drop("SET sql_mode = ''")?;
+    conn.exec_drop("SELECT 1", ())?;
+    let after = count_statements(&mut conn)?;
+    check_eq!(after.prepared - before.prepared, 1 + 2);
+    check_eq!(after.closed - before.closed, 2);
+    Ok(())
+}
+
+#[test]
 fn cache_is_cleared_by_reset() -> Result<(), Error> {
     let mut conn = get_conn(100)?;
     check_eq!(conn.exec_first("SELECT ? + 10", (1_i64,))?, Some((11_i64,)));

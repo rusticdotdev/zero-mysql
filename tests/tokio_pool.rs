@@ -286,7 +286,7 @@ async fn pool_reset_conn_restores_session() -> Result<(), Box<dyn std::error::Er
     let mut first = pool.get().await?;
     let first_id = first.connection_id();
     first
-        .query_drop("SET @init_test = 'changed'; USE information_schema")
+        .query_drop("SET sql_mode = '', @init_test = 'changed'; USE information_schema")
         .await?;
     drop(first);
 

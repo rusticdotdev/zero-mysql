@@ -98,7 +98,7 @@ fn reset_to_opts(conn: &mut Conn, opts: &Opts) -> Result<()> {
     let restore_sql = restore_opts_sql(opts, &conn.state);
     conn.reset()?;
     match restore_sql {
-        Some(sql) => conn.query_drop_opts_sql(&sql),
+        Some(sql) => conn.query_drop(&sql),
         None => Ok(()),
     }
 }

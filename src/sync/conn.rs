@@ -176,7 +176,7 @@ impl Conn {
             stmt_cache: StatementCache::new(opts.stmt_cache_size),
             state: ConnState {
                 db: opts.db.clone(),
-                allows_sql_mode_change: false,
+                ..ConnState::default()
             },
         };
 
@@ -186,7 +186,7 @@ impl Conn {
             init_sql.push_str("; ");
             init_sql.push_str(init_command);
         }
-        conn.query_drop_opts_sql(&init_sql)?;
+        conn.query_drop(&init_sql)?;
 
         Ok(conn)
     }
@@ -322,6 +322,7 @@ impl Conn {
                 self.exec_prepared(stmt, params, handler)
             }
             Statement::Sql(sql) => {
+                self.clear_stmt_cache_if_sql_mode_changed();
                 if let Some((index, mut stmt)) =
                     self.stmt_cache.take(self.state.db.as_deref(), &sql)
                 {
@@ -380,6 +381,7 @@ impl Conn {
                 self.exec_bulk_prepared(stmt, params, flags, handler)
             }
             Statement::Sql(sql) => {
+                self.clear_stmt_cache_if_sql_mode_changed();
                 if let Some((index, mut stmt)) =
                     self.stmt_cache.take(self.state.db.as_deref(), &sql)
                 {
@@ -537,6 +539,14 @@ impl Conn {
         self.drive(&mut CloseStatement)
     }
 
+    fn clear_stmt_cache_if_sql_mode_changed(&mut self) {
+        if std::mem::take(&mut self.state.sql_mode_changed) {
+            for stmt in self.stmt_cache.drain() {
+                let _ = self.close_statement(stmt);
+            }
+        }
+    }
+
     fn cache_statement(&mut self, key: StatementKey, stmt: PreparedStatement) {
         for evicted in self.stmt_cache.insert(key, stmt) {
             let _ = self.close_statement(evicted);
@@ -557,13 +567,6 @@ impl Conn {
     /// Execute a text protocol SQL query and discard the result
     pub fn query_drop(&mut self, sql: &str) -> Result<()> {
         self.query(sql, &mut DropHandler::default())
-    }
-
-    pub(super) fn query_drop_opts_sql(&mut self, sql: &str) -> Result<()> {
-        self.state.allows_sql_mode_change = true;
-        let result = self.query_drop(sql);
-        self.state.allows_sql_mode_change = false;
-        result
     }
 
     /// Send a ping to the server to check if the connection is alive

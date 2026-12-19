@@ -165,7 +165,7 @@ impl Conn {
             query_timeout: opts.client_timeout.query,
             state: ConnState {
                 db: opts.db.clone(),
-                allows_sql_mode_change: false,
+                ..ConnState::default()
             },
         };
 
@@ -175,7 +175,7 @@ impl Conn {
             init_sql.push_str("; ");
             init_sql.push_str(init_command);
         }
-        conn.query_drop_opts_sql(&init_sql).await?;
+        conn.query_drop(&init_sql).await?;
 
         Ok(conn)
     }
@@ -343,6 +343,7 @@ impl Conn {
                 self.exec_prepared(stmt, params, handler).await
             }
             Statement::Sql(sql) => {
+                self.clear_stmt_cache_if_sql_mode_changed().await;
                 if let Some((index, mut stmt)) =
                     self.stmt_cache.take(self.state.db.as_deref(), &sql)
                 {
@@ -398,6 +399,7 @@ impl Conn {
                 self.exec_bulk_prepared(stmt, params, flags, handler).await
             }
             Statement::Sql(sql) => {
+                self.clear_stmt_cache_if_sql_mode_changed().await;
                 if let Some((index, mut stmt)) =
                     self.stmt_cache.take(self.state.db.as_deref(), &sql)
                 {
@@ -515,6 +517,14 @@ impl Conn {
         self.drive(&mut CloseStatement).await
     }
 
+    async fn clear_stmt_cache_if_sql_mode_changed(&mut self) {
+        if std::mem::take(&mut self.state.sql_mode_changed) {
+            for stmt in self.stmt_cache.drain() {
+                let _ = self.close_statement(stmt).await;
+            }
+        }
+    }
+
     async fn cache_statement(&mut self, key: StatementKey, stmt: PreparedStatement) {
         for evicted in self.stmt_cache.insert(key, stmt) {
             let _ = self.close_statement(evicted).await;
@@ -536,13 +546,6 @@ impl Conn {
     #[instrument(skip_all)]
     pub async fn query_drop(&mut self, sql: &str) -> Result<()> {
         self.query(sql, &mut DropHandler::default()).await
-    }
-
-    pub(super) async fn query_drop_opts_sql(&mut self, sql: &str) -> Result<()> {
-        self.state.allows_sql_mode_change = true;
-        let result = self.query_drop(sql).await;
-        self.state.allows_sql_mode_change = false;
-        result
     }
 
     /// Send a ping to the server to check if the connection is alive (async)

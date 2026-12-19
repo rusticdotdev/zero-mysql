@@ -10,7 +10,7 @@ const SESSION_TRACK_SCHEMA: u8 = 1;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConnState {
     pub(crate) db: Option<String>,
-    pub(crate) allows_sql_mode_change: bool,
+    pub(crate) sql_mode_changed: bool,
 }
 
 impl ConnState {
@@ -25,7 +25,10 @@ impl ConnState {
                     while !data.is_empty() {
                         let (name, rest_of_data) = read_string_lenenc(data)?;
                         let (value, rest_of_data) = read_string_lenenc(rest_of_data)?;
-                        self.check_system_variable(to_str(name)?, to_str(value)?)?;
+                        match to_str(name)? {
+                            "sql_mode" => self.sql_mode_changed = true,
+                            name => check_system_variable(name, to_str(value)?)?,
+                        }
                         data = rest_of_data;
                     }
                 }
@@ -38,22 +41,18 @@ impl ConnState {
         }
         Ok(())
     }
+}
 
-    fn check_system_variable(&self, name: &str, value: &str) -> Result<()> {
-        let required_value = match name {
-            "character_set_client" | "character_set_connection" | "character_set_results" => {
-                "utf8mb4"
-            }
-            "session_track_schema" => "ON",
-            "sql_mode" if self.allows_sql_mode_change => return Ok(()),
-            "sql_mode" => return Err(Error::Unsupported(format!("{name} = '{value}'"))),
-            _ => return Ok(()),
-        };
-        if value == required_value {
-            return Ok(());
-        }
-        Err(Error::Unsupported(format!("{name} = '{value}'")))
+fn check_system_variable(name: &str, value: &str) -> Result<()> {
+    let required_value = match name {
+        "character_set_client" | "character_set_connection" | "character_set_results" => "utf8mb4",
+        "session_track_schema" => "ON",
+        _ => return Ok(()),
+    };
+    if value == required_value {
+        return Ok(());
     }
+    Err(Error::Unsupported(format!("{name} = '{value}'")))
 }
 
 fn to_str(bytes: &[u8]) -> Result<&str> {
@@ -91,14 +90,12 @@ mod tests {
     }
 
     #[test]
-    fn sql_mode_change_is_rejected_unless_allowed() -> Result<()> {
-        let session_state = b"\x00\x15\x08sql_mode\x0bANSI_QUOTES";
+    fn sql_mode_report_sets_sql_mode_changed() -> Result<()> {
         let mut conn_state = ConnState::default();
-        let result = update(&mut conn_state, session_state);
-        check!(matches!(result, Err(Error::Unsupported(_))), "{result:?}");
-
-        conn_state.allows_sql_mode_change = true;
-        update(&mut conn_state, session_state)?;
+        update(&mut conn_state, b"\x00\x0f\x0aautocommit\x03OFF")?;
+        check!(!conn_state.sql_mode_changed);
+        update(&mut conn_state, b"\x00\x15\x08sql_mode\x0bANSI_QUOTES")?;
+        check!(conn_state.sql_mode_changed);
         Ok(())
     }
 
