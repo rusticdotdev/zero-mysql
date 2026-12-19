@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.8.1](https://github.com/rusticdotdev/zero-mysql/compare/v0.8.0...v0.8.1) - 2026-12-19
+
+### <!-- 0 -->New features
+- accept sql_mode changes and clear the statement cache on change
+
+### <!-- 1 -->Bug fixes
+- use the server's default utf8mb4 collation on new connections
+
 ## [v0.8.0](https://github.com/rusticdotdev/zero-mysql/compare/v0.7.0...v0.8.0) - 2026-12-19
 
 ### <!-- 0 -->New features
