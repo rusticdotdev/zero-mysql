@@ -239,7 +239,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         use crate::protocol::response::OkPayload;
 
                         let ok_payload = OkPayload::try_from(ok_bytes)?;
-                        conn_state.update(ok_bytes)?;
+                        conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.no_result_set(ok_bytes)
                         });
@@ -327,7 +327,7 @@ impl<H: BinaryResultSetHandler> StateMachine for Exec<'_, '_, H> {
                         let eof_bytes = OkPayloadBytes(payload);
                         eof_bytes.assert_eof()?;
                         let ok_payload = OkPayload::try_from(eof_bytes)?;
-                        conn_state.update(eof_bytes)?;
+                        conn_state.update(&ok_payload)?;
                         call_handler(&mut self.handler_error, || {
                             self.handler.resultset_end(eof_bytes)
                         });

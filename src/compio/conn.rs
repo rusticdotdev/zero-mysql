@@ -146,6 +146,11 @@ impl Conn {
         let mut conn = Self {
             stream: conn_stream,
             buffer_set,
+            state: ConnState {
+                db: opts.db.clone(),
+                server_status: initial_handshake.status_flags,
+                ..ConnState::default()
+            },
             initial_handshake,
             capability_flags,
             mariadb_capabilities,
@@ -154,10 +159,6 @@ impl Conn {
             client_connection_id: next_object_id(),
             stmt_cache: StatementCache::new(opts.stmt_cache_size),
             query_timeout: opts.client_timeout.query,
-            state: ConnState {
-                db: opts.db.clone(),
-                ..ConnState::default()
-            },
         };
 
         // HandshakeResponse includes collation=utf8mb4_general_ci. `SET NAMES utf8mb4` resets the collation to the server default.
@@ -193,7 +194,7 @@ impl Conn {
     }
 
     pub fn status_flags(&self) -> crate::constant::ServerStatusFlags {
-        self.initial_handshake.status_flags
+        self.state.server_status
     }
 
     pub fn is_broken(&self) -> bool {

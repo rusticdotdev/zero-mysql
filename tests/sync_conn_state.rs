@@ -1,5 +1,6 @@
 use std::env;
 use zero_mysql::Opts;
+use zero_mysql::constant::ServerStatusFlags;
 use zero_mysql::error::Error;
 use zero_mysql::sync::Conn;
 
@@ -90,5 +91,25 @@ fn init_command_can_set_sql_mode() -> Result<(), Error> {
     let mut conn = Conn::new(opts)?;
     let row: Option<(String,)> = conn.exec_first("SELECT @@sql_mode", ())?;
     check_eq!(row, Some(("ANSI_QUOTES".to_string(),)));
+    Ok(())
+}
+
+#[test]
+fn status_flags_follow_the_server() -> Result<(), Error> {
+    let mut conn = Conn::new(get_opts()?)?;
+    let autocommit = ServerStatusFlags::SERVER_STATUS_AUTOCOMMIT;
+    let in_transaction = ServerStatusFlags::SERVER_STATUS_IN_TRANS;
+    check_eq!(
+        conn.status_flags() & (autocommit | in_transaction),
+        autocommit
+    );
+    conn.query_drop("BEGIN")?;
+    check!(conn.status_flags().contains(in_transaction));
+    conn.exec_drop("ROLLBACK", ())?;
+    check!(!conn.status_flags().contains(in_transaction));
+    conn.query_drop("SET autocommit = 0")?;
+    check!(!conn.status_flags().contains(autocommit));
+    conn.ping()?;
+    check!(!conn.status_flags().contains(autocommit));
     Ok(())
 }

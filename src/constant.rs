@@ -188,7 +188,7 @@ pub const MARIADB_CAPABILITIES_ENABLED: MariadbCapabilityFlags =
 bitflags::bitflags! {
     /// MySQL Server Status Flags
     /// Note: 0x0004 does not exist in the protocol
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
     pub struct ServerStatusFlags: u16 {
         /// A transaction is active
         const SERVER_STATUS_IN_TRANS = 0x0001;

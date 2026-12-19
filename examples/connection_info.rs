@@ -12,7 +12,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn_id = conn.connection_id();
     println!("Connection ID: {}", conn_id);
 
-    // Get server status flags from the initial handshake
+    // Get server status flags
     let status_flags = conn.status_flags();
     println!("Server Status Flags: {:?}", status_flags);
 

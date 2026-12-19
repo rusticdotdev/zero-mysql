@@ -12,7 +12,7 @@ use crate::constant::{
 use crate::error::{Error, Result, eyre};
 use crate::opts::Opts;
 use crate::protocol::primitive::*;
-use crate::protocol::response::{ErrPayloadBytes, OkPayloadBytes};
+use crate::protocol::response::{ErrPayloadBytes, OkPayload, OkPayloadBytes};
 
 #[derive(Debug, Clone, Copy, FromBytes, KnownLayout, Immutable)]
 #[repr(C, packed)]
@@ -829,7 +829,8 @@ impl<'a> Handshake<'a> {
             .as_ref()
             .ok_or_else(|| Error::ProtocolBug(eyre!("certificate_fingerprint not set")))?;
 
-        let Some(digest) = OkPayloadBytes(payload).info()?.strip_prefix(&[0x01]) else {
+        let ok_payload = OkPayload::try_from(OkPayloadBytes(payload))?;
+        let Some(digest) = ok_payload.info.strip_prefix(&[0x01]) else {
             return Err(Error::IncompatibleServer(
                 "the server did not send a certificate digest; channel binding requires MariaDB 11.4 or later"
                     .to_string(),
