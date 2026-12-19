@@ -3,62 +3,47 @@
 ## [v0.8.0](https://github.com/rusticdotdev/zero-mysql/compare/v0.7.0...v0.8.0) - 2026-12-19
 
 ### <!-- 0 -->New features
-- [**breaking**] retry connecting with backoff in the sync Pool::get
-- ping at most two idle connections and retry connecting in Pool::get
-- [**breaking**] add client timeout options
-- [**breaking**] accept SQL in exec methods and cache prepared statements
-- add Conn::close_statement
-- [**breaking**] replace TlsMode variants with Insecure, Pki, MariaDbChannelBinding and MariaDbHardened
-- [**breaking**] add Opts::password_fn
-- add BufferPool::soft_buffer_cap
+- `Pool::get` now retries and make new connections when the existing connection is dead
+- Add `Conn::close_statement`
+- Add `Opts::client_timeout`
+- `Conn::exec_*` now accepts unprepared SQL strings. They are prepared in the LRU cache
+- `TlsMode` is refactored to a new set of modes
+- Add `Opts::password_fn`
+- Add `BufferPool::soft_buffer_cap`
 
 ### <!-- 1 -->Bug fixes
-- [**breaking**] reject sql_mode changes outside init_command
-- never negotiate CLIENT_COMPRESS or CLIENT_LOCAL_FILES
-- accept repeated AuthSwitchRequests and unterminated plugin data
-- mark the connection broken when a transaction closure is cancelled or panics
-- pass the handler to each exec in the MySQL bulk fallback
-- send the cleartext password in caching_sha2_password full authentication over a Unix socket
-- stop retrying in the sync Pool::get after client_timeout.pool_get
-- parse ERR packets without SQLSTATE
-- encrypt the password with the AuthSwitchRequest scramble
-- send an empty auth response for an empty password
-- discard pooled connections whose database cannot be restored
-- [**breaking**] reject session charsets other than utf8mb4
-- send COM_QUIT when closing connections
-- read all result sets of a bulk execution
-- [**breaking**] restore the whole session after connection reset
-- restore utf8mb4 and rerun init_command after connection reset
-- read text rows whose first column is 16 MiB or larger instead of treating them as EOF
-- [**breaking**] reject pool_max_concurrency=0 and accept pool_max_idle_conn=0
-- respect pool_reset_conn in the compio pool
+#### Reject unsupported modes
+- reject sql_mode changes outside init_command
+- reject session charsets other than utf8mb4
 - reject years MySQL cannot represent instead of sending year 0
-- MaybeUninit memory leak in #[derive(FromRow)]
-- [**breaking**] reject prepared statements from another connection and wrong parameter counts
-- strip brackets from IPv6 hosts in URLs
-- return decode errors from exec_first
-- [**breaking**] remove upgrade_to_unix_socket
+
+#### Auth fix
+- fix AuthSwitchRequests handling
+- fix an empty password handling
+- fix a special case of cleartext password + Unix socket
+
+#### Graceful handling
+- mark the connection broken when a transaction closure is cancelled or panics
+- keep the connection usable after decode, closure and server errors
 - reject NUL bytes in user, db and password
 - return server errors from ping and reset
-- [**breaking**] keep the connection usable after decode, closure and server errors
+- strip brackets from IPv6 hosts in URLs
+- return decode errors from exec_first
+- restore utf8mb4 and rerun init_command after connection reset
+- read text rows whose first column is 16 MiB or larger instead of treating them as EOF
+- reject prepared statements from another connection and wrong parameter counts
+- gracefully close a connection by sending COM_QUIT
+- correctly handle a special error case where an ERR packet lacks SQLSTATE
+
+#### Other bug fixes
+- The client capability correctly excludes CLIENT_COMPRESS and CLIENT_LOCAL_FILES which are unimplemented yet
+- fix a bug where bulk insert was using DropHandle instead of the given handler
+- MaybeUninit memory leak in #[derive(FromRow)]
+- [**breaking**] remove upgrade_to_unix_socket
 - mark the connection broken when an operation stops mid-response
 
-### <!-- 2 -->Performance
-- skip USE on reset if the database is unchanged
-
 ### <!-- 3 -->Documentation
-- update README.md
-- remove a redundant comment in Query
 - move wire protocol link to user guide references
-
-### <!-- 9 -->Other
-- refactor: compute the auth response for both handshake packets in one function
-- refactor: drive COM_STMT_PREPARE with a Prepare state machine
-- test: propagate errors instead of unwrapping in the RSA auth switch test
-- refactor: restore Opts in the pool instead of Conn::reset
-- refactor: return handler errors from every command
-- [**breaking**] refactor!: classify Error by the nature of the failure
-- [**breaking**] refactor!: drive every state machine through one Conn::drive
 
 ## [v0.7.0](https://github.com/rusticdotdev/zero-mysql/compare/v0.6.0...v0.7.0) - 2026-11-21
 
