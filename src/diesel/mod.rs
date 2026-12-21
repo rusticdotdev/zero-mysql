@@ -1,3 +1,4 @@
+mod bind;
 mod connection;
 mod cursor;
 mod row;

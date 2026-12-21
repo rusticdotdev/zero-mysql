@@ -6,9 +6,11 @@ use diesel::connection::{
 };
 use diesel::expression::QueryMetadata;
 use diesel::mysql::Mysql;
+use diesel::query_builder::bind_collector::RawBytesBindCollector;
 use diesel::query_builder::{Query, QueryBuilder, QueryFragment, QueryId};
 use diesel::result::{ConnectionError, ConnectionResult, QueryResult};
 
+use super::bind::Binds;
 use super::cursor::{CollectRawHandler, Cursor};
 
 pub struct Connection {
@@ -50,10 +52,10 @@ impl diesel::connection::Connection for Connection {
     where
         T: QueryFragment<Mysql> + QueryId,
     {
-        let sql = self.build_query(source)?;
+        let (sql, binds) = self.build_query(source)?;
         let mut handler = crate::handler::DropHandler::default();
         self.conn
-            .query(&sql, &mut handler)
+            .exec(sql, binds, &mut handler)
             .map_err(into_diesel_error)?;
         Ok(handler.affected_rows() as usize)
     }
@@ -87,10 +89,10 @@ impl LoadConnection<DefaultLoadingMode> for Connection {
         T: Query + QueryFragment<Mysql> + QueryId + 'query,
         Mysql: QueryMetadata<T::SqlType>,
     {
-        let sql = self.build_query(&source)?;
+        let (sql, binds) = self.build_query(&source)?;
         let mut handler = CollectRawHandler::new();
         self.conn
-            .exec(sql, (), &mut handler)
+            .exec(sql, binds, &mut handler)
             .map_err(into_diesel_error)?;
         let columns: Arc<[_]> = handler.columns.into();
         Ok(Cursor::new(columns, handler.rows))
@@ -98,10 +100,12 @@ impl LoadConnection<DefaultLoadingMode> for Connection {
 }
 
 impl Connection {
-    fn build_query<T: QueryFragment<Mysql>>(&mut self, source: &T) -> QueryResult<String> {
+    fn build_query<T: QueryFragment<Mysql>>(&mut self, source: &T) -> QueryResult<(String, Binds)> {
         let mut qb = diesel::mysql::MysqlQueryBuilder::default();
         source.to_sql(&mut qb, &Mysql)?;
-        Ok(qb.finish())
+        let mut bind_collector = RawBytesBindCollector::<Mysql>::new();
+        source.collect_binds(&mut bind_collector, &mut (), &Mysql)?;
+        Ok((qb.finish(), Binds::new(bind_collector)?))
     }
 }
 
