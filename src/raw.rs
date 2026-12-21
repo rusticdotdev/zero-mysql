@@ -339,7 +339,6 @@ pub fn parse_value<'buf, T: FromRawValue<'buf>>(
         | ColumnType::MYSQL_TYPE_MEDIUM_BLOB
         | ColumnType::MYSQL_TYPE_LONG_BLOB
         | ColumnType::MYSQL_TYPE_GEOMETRY
-        | ColumnType::MYSQL_TYPE_JSON
         | ColumnType::MYSQL_TYPE_ENUM
         | ColumnType::MYSQL_TYPE_SET
         | ColumnType::MYSQL_TYPE_BIT
@@ -351,6 +350,12 @@ pub fn parse_value<'buf, T: FromRawValue<'buf>>(
                 T::from_str(bytes)?
             };
             Ok((out, rest))
+        }
+
+        // MySQL sends as a binary, Mariadb sends as a text, but the bytes are UTF8 in both cases
+        ColumnType::MYSQL_TYPE_JSON => {
+            let (bytes, rest) = read_string_lenenc(data)?;
+            Ok((T::from_str(bytes)?, rest))
         }
     }
 }
