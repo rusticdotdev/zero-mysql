@@ -26,7 +26,6 @@ impl Transaction {
                 self.connection_id, actual
             )));
         }
-        conn.set_in_transaction(false);
         conn.query_drop("COMMIT").await
     }
 
@@ -42,7 +41,6 @@ impl Transaction {
                 self.connection_id, actual
             )));
         }
-        conn.set_in_transaction(false);
         conn.query_drop("ROLLBACK").await
     }
 }

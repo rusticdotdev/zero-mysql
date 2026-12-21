@@ -38,7 +38,6 @@ pub struct Conn {
     initial_handshake: InitialHandshake,
     capability_flags: CapabilityFlags,
     mariadb_capabilities: crate::constant::MariadbCapabilityFlags,
-    in_transaction: bool,
     is_broken: bool,
     client_connection_id: u64,
     stmt_cache: StatementCache,
@@ -58,13 +57,11 @@ impl Drop for Conn {
 }
 
 impl Conn {
-    pub(crate) fn set_in_transaction(&mut self, value: bool) {
-        self.in_transaction = value;
-    }
-
     /// Returns true if the connection is currently in a transaction
     pub fn in_transaction(&self) -> bool {
-        self.in_transaction
+        self.state
+            .server_status
+            .contains(crate::constant::ServerStatusFlags::SERVER_STATUS_IN_TRANS)
     }
 
     /// Create a new MySQL connection from connection options
@@ -175,7 +172,6 @@ impl Conn {
             initial_handshake,
             capability_flags,
             mariadb_capabilities,
-            in_transaction: false,
             is_broken: false,
             client_connection_id: next_object_id(),
             stmt_cache: StatementCache::new(opts.stmt_cache_size),
@@ -605,7 +601,6 @@ impl Conn {
         let mut query = Query::new(&mut handler);
         let result = self.drive(&mut query);
         merge_handler_error(result, query.take_handler_error())?;
-        self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.stmt_cache.drain();
         self.query_drop(&format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}"))
@@ -619,18 +614,13 @@ impl Conn {
     where
         F: FnOnce(&mut Conn, super::transaction::Transaction) -> Result<R>,
     {
-        if self.in_transaction {
+        if self.in_transaction() {
             return Err(Error::InvalidUsage(
                 "nested transactions are not supported".into(),
             ));
         }
 
-        self.in_transaction = true;
-
-        if let Err(e) = self.query_drop("BEGIN") {
-            self.in_transaction = false;
-            return Err(e);
-        }
+        self.query_drop("BEGIN")?;
 
         let tx = super::transaction::Transaction::new(self.connection_id());
         let mut guard = self.mark_broken_on_drop()?;
@@ -639,8 +629,7 @@ impl Conn {
         std::mem::DropGuard::dismiss(guard);
 
         // If no explicit commit/rollback was called, commit on Ok, rollback on Err
-        if self.in_transaction {
-            self.in_transaction = false;
+        if self.in_transaction() {
             match &result {
                 Ok(_) => self.query_drop("COMMIT")?,
                 Err(_) => {

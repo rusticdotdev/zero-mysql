@@ -234,6 +234,24 @@ fn transaction_not_in_transaction_after_implicit_rollback() -> Result<(), Error>
 }
 
 #[test]
+fn transaction_after_raw_begin_is_rejected() -> Result<(), Error> {
+    let mut conn = get_conn()?;
+    let table = TestTable::new(&mut conn)?;
+
+    conn.query_drop("BEGIN")?;
+    conn.query_drop(&format!("INSERT INTO {} (value) VALUES (1)", table.name))?;
+    check!(conn.in_transaction());
+    let result = conn.transaction(|_conn, _tx| Ok(()));
+    check!(matches!(result, Err(Error::InvalidUsage(_))));
+    conn.query_drop("ROLLBACK")?;
+    check!(!conn.in_transaction());
+
+    check_eq!(table.count(&mut conn)?, 0);
+    table.cleanup(&mut conn);
+    Ok(())
+}
+
+#[test]
 #[expect(clippy::panic, clippy::panic_in_result_fn)]
 fn transaction_closure_panic_marks_connection_broken() -> Result<(), Error> {
     let mut conn = get_conn()?;

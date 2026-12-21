@@ -281,6 +281,26 @@ async fn transaction_not_in_transaction_after_implicit_rollback() -> Result<(), 
     Ok(())
 }
 
+#[tokio::test]
+async fn transaction_after_raw_begin_is_rejected() -> Result<(), Error> {
+    let mut conn = get_conn().await?;
+    let table = unique_table_name();
+    create_table(&mut conn, &table).await?;
+
+    conn.query_drop("BEGIN").await?;
+    conn.query_drop(&format!("INSERT INTO {} (value) VALUES (1)", table))
+        .await?;
+    check!(conn.in_transaction());
+    let result = conn.transaction(async |_conn1, _tx| Ok(())).await;
+    check!(matches!(result, Err(Error::InvalidUsage(_))));
+    conn.query_drop("ROLLBACK").await?;
+    check!(!conn.in_transaction());
+
+    check_eq!(count_rows(&mut conn, &table).await?, 0);
+    cleanup_table(&mut conn, &table).await;
+    Ok(())
+}
+
 async fn catch_unwind<F: Future>(future: F) -> std::thread::Result<F::Output> {
     let mut future = std::pin::pin!(future);
     std::future::poll_fn(|cx| {

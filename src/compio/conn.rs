@@ -37,7 +37,6 @@ pub struct Conn {
     initial_handshake: InitialHandshake,
     capability_flags: CapabilityFlags,
     mariadb_capabilities: crate::constant::MariadbCapabilityFlags,
-    in_transaction: bool,
     is_broken: bool,
     client_connection_id: u64,
     stmt_cache: StatementCache,
@@ -154,7 +153,6 @@ impl Conn {
             initial_handshake,
             capability_flags,
             mariadb_capabilities,
-            in_transaction: false,
             is_broken: false,
             client_connection_id: next_object_id(),
             stmt_cache: StatementCache::new(opts.stmt_cache_size),
@@ -212,12 +210,10 @@ impl Conn {
         }
     }
 
-    pub(crate) fn set_in_transaction(&mut self, value: bool) {
-        self.in_transaction = value;
-    }
-
     pub fn in_transaction(&self) -> bool {
-        self.in_transaction
+        self.state
+            .server_status
+            .contains(crate::constant::ServerStatusFlags::SERVER_STATUS_IN_TRANS)
     }
 
     async fn write_payload(&mut self) -> Result<()> {
@@ -542,7 +538,6 @@ impl Conn {
         let mut query = Query::new(&mut handler);
         let result = self.drive(&mut query).await;
         merge_handler_error(result, query.take_handler_error())?;
-        self.in_transaction = false;
         self.client_connection_id = next_object_id();
         self.stmt_cache.drain();
         self.query_drop(&format!("SET NAMES utf8mb4, {TRACK_CONN_STATE}"))
@@ -563,18 +558,13 @@ impl Conn {
     where
         F: std::ops::AsyncFnOnce(&mut Conn, super::transaction::Transaction) -> Result<R>,
     {
-        if self.in_transaction {
+        if self.in_transaction() {
             return Err(Error::InvalidUsage(
                 "nested transactions are not supported".into(),
             ));
         }
 
-        self.in_transaction = true;
-
-        if let Err(err) = self.query_drop("BEGIN").await {
-            self.in_transaction = false;
-            return Err(err);
-        }
+        self.query_drop("BEGIN").await?;
 
         let tx = super::transaction::Transaction::new(self.connection_id());
         let mut guard = self.mark_broken_on_drop()?;
@@ -582,8 +572,7 @@ impl Conn {
         let result = f(conn, tx).await;
         std::mem::DropGuard::dismiss(guard);
 
-        if self.in_transaction {
-            self.in_transaction = false;
+        if self.in_transaction() {
             match &result {
                 Ok(_) => self.query_drop("COMMIT").await?,
                 Err(_) => {
