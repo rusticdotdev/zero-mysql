@@ -649,10 +649,18 @@ impl<'a> FromRawValue<'a> for &'a [u8] {
     fn from_bytes(v: &'a [u8]) -> Result<Self> {
         Ok(v)
     }
+
+    fn from_str(v: &'a [u8]) -> Result<Self> {
+        Ok(v)
+    }
 }
 
 impl FromRawValue<'_> for Vec<u8> {
     fn from_bytes(v: &[u8]) -> Result<Self> {
+        Ok(v.to_vec())
+    }
+
+    fn from_str(v: &[u8]) -> Result<Self> {
         Ok(v.to_vec())
     }
 }
