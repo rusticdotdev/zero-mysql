@@ -1,25 +1,11 @@
 //! Tests for RefFromRow zero-copy row decoding.
 
-use zero_mysql::ref_row::{FixedWireSize, I16LE, I32LE, I64LE, U16LE, U32LE, U64LE};
+use zero_mysql::ref_row::{I16LE, I32LE, I64LE, U16LE, U32LE, U64LE};
 use zerocopy::{FromBytes, Immutable, KnownLayout};
 
 include!("common/check.rs");
 include!("common/check_eq.rs");
 include!("common/check_err.rs");
-
-/// Test that FixedWireSize is implemented for all expected types.
-#[test]
-fn fixed_wire_size_primitives() -> Result<(), Box<dyn std::error::Error>> {
-    check_eq!(<i8 as FixedWireSize>::WIRE_SIZE, 1);
-    check_eq!(<u8 as FixedWireSize>::WIRE_SIZE, 1);
-    check_eq!(<I16LE as FixedWireSize>::WIRE_SIZE, 2);
-    check_eq!(<U16LE as FixedWireSize>::WIRE_SIZE, 2);
-    check_eq!(<I32LE as FixedWireSize>::WIRE_SIZE, 4);
-    check_eq!(<U32LE as FixedWireSize>::WIRE_SIZE, 4);
-    check_eq!(<I64LE as FixedWireSize>::WIRE_SIZE, 8);
-    check_eq!(<U64LE as FixedWireSize>::WIRE_SIZE, 8);
-    Ok(())
-}
 
 /// Test zerocopy parsing of little-endian integers.
 #[test]
@@ -210,7 +196,7 @@ fn exec_foreach_ref_rejects_null() -> Result<(), Box<dyn std::error::Error>> {
     let mut conn = conn_with_rows()?;
     let err = check_err!(exec_stats(
         &mut conn,
-        "SELECT id, maybe, flag FROM ref_rows"
+        "SELECT id, maybe AS count, flag FROM ref_rows"
     ));
     check!(err.to_string().contains("column 1 is NULL"));
     Ok(())
@@ -221,11 +207,11 @@ fn exec_foreach_ref_rejects_wrong_integer_size() -> Result<(), Box<dyn std::erro
     let mut conn = conn_with_rows()?;
     let err = check_err!(exec_stats(
         &mut conn,
-        "SELECT id, small, flag FROM ref_rows"
+        "SELECT id, small AS count, flag FROM ref_rows"
     ));
     check!(
         err.to_string()
-            .contains("column 1 has type MYSQL_TYPE_SHORT, expected a 4-byte integer")
+            .contains("cannot read column count of type MYSQL_TYPE_SHORT as")
     );
     Ok(())
 }
@@ -233,10 +219,13 @@ fn exec_foreach_ref_rejects_wrong_integer_size() -> Result<(), Box<dyn std::erro
 #[test]
 fn exec_foreach_ref_rejects_non_integer() -> Result<(), Box<dyn std::error::Error>> {
     let mut conn = conn_with_rows()?;
-    let err = check_err!(exec_stats(&mut conn, "SELECT id, name, flag FROM ref_rows"));
+    let err = check_err!(exec_stats(
+        &mut conn,
+        "SELECT id, name AS count, flag FROM ref_rows"
+    ));
     check!(
         err.to_string()
-            .contains("column 1 has type MYSQL_TYPE_VAR_STRING")
+            .contains("cannot read column count of type MYSQL_TYPE_VAR_STRING as")
     );
     Ok(())
 }
@@ -246,5 +235,128 @@ fn exec_foreach_ref_rejects_wrong_column_count() -> Result<(), Box<dyn std::erro
     let mut conn = conn_with_rows()?;
     let err = check_err!(exec_stats(&mut conn, "SELECT id, count FROM ref_rows"));
     check!(err.to_string().contains("expects 3 columns, got 2"));
+    Ok(())
+}
+
+#[test]
+fn exec_foreach_ref_rejects_wrong_signedness() -> Result<(), Box<dyn std::error::Error>> {
+    let mut conn = conn_with_rows()?;
+    let err = check_err!(exec_stats(
+        &mut conn,
+        "SELECT CAST(id AS UNSIGNED) AS id, count, flag FROM ref_rows"
+    ));
+    check!(
+        err.to_string()
+            .contains("cannot read column id of type MYSQL_TYPE_LONGLONG UNSIGNED as")
+    );
+
+    #[derive(FromBytes, KnownLayout, Immutable, RefFromRow)]
+    #[repr(C, packed)]
+    struct UnsignedId {
+        id: U64LE,
+    }
+    let result = conn.exec_foreach_ref::<UnsignedId, _, _>("SELECT id FROM ref_rows", (), |row| {
+        let _ = row.id.get();
+        Ok(())
+    });
+    check!(
+        check_err!(result)
+            .to_string()
+            .contains("cannot read column id of type MYSQL_TYPE_LONGLONG as")
+    );
+    Ok(())
+}
+
+#[test]
+fn exec_foreach_ref_rejects_wrong_column_name() -> Result<(), Box<dyn std::error::Error>> {
+    let mut conn = conn_with_rows()?;
+    let err = check_err!(exec_stats(
+        &mut conn,
+        "SELECT count, id, flag FROM ref_rows"
+    ));
+    check!(err.to_string().contains("expected column id, got count"));
+    Ok(())
+}
+
+#[test]
+fn exec_foreach_ref_verifies_empty_result_set() -> Result<(), Box<dyn std::error::Error>> {
+    let mut conn = conn_with_rows()?;
+    let err = check_err!(exec_stats(
+        &mut conn,
+        "SELECT id, small AS count, flag FROM ref_rows WHERE FALSE"
+    ));
+    check!(err.to_string().contains("cannot read column count"));
+
+    let rows = exec_stats(
+        &mut conn,
+        "SELECT id, count, flag FROM ref_rows WHERE id = 1",
+    )?;
+    check_eq!(rows, vec![(1, -10, 65)]);
+    Ok(())
+}
+
+#[test]
+fn exec_foreach_ref_decodes_every_integer_type() -> Result<(), Box<dyn std::error::Error>> {
+    #[derive(FromBytes, KnownLayout, Immutable, RefFromRow)]
+    #[repr(C, packed)]
+    struct Integers {
+        tiny: i8,
+        tiny_unsigned: u8,
+        small: I16LE,
+        small_unsigned: U16LE,
+        year: U16LE,
+        medium: I32LE,
+        medium_unsigned: U32LE,
+        r#int: I32LE,
+        int_unsigned: U32LE,
+        big: I64LE,
+        big_unsigned: U64LE,
+    }
+
+    let mut conn = conn_with_rows()?;
+    conn.query_drop(
+        "CREATE TEMPORARY TABLE ref_integers (
+            tiny TINYINT NOT NULL,
+            tiny_unsigned TINYINT UNSIGNED NOT NULL,
+            small SMALLINT NOT NULL,
+            small_unsigned SMALLINT UNSIGNED NOT NULL,
+            year YEAR NOT NULL,
+            medium MEDIUMINT NOT NULL,
+            medium_unsigned MEDIUMINT UNSIGNED NOT NULL,
+            `int` INT NOT NULL,
+            int_unsigned INT UNSIGNED NOT NULL,
+            big BIGINT NOT NULL,
+            big_unsigned BIGINT UNSIGNED NOT NULL
+        )",
+    )?;
+    conn.query_drop(
+        "INSERT INTO ref_integers VALUES
+            (-1, 255, -1, 65535, 2026, -1, 16777215, -1, 4294967295, -1, 18446744073709551615)",
+    )?;
+    let mut signed = Vec::new();
+    let mut unsigned = Vec::new();
+    conn.exec_foreach_ref::<Integers, _, _>("SELECT * FROM ref_integers", (), |row| {
+        signed.push((
+            row.tiny,
+            row.small.get(),
+            row.medium.get(),
+            row.r#int.get(),
+            row.big.get(),
+        ));
+        unsigned.push((
+            row.tiny_unsigned,
+            row.small_unsigned.get(),
+            row.year.get(),
+            row.medium_unsigned.get(),
+            row.int_unsigned.get(),
+            row.big_unsigned.get(),
+        ));
+        Ok(())
+    })?;
+    check_eq!(signed, vec![(-1, -1, -1, -1, -1)]);
+    check_eq!(
+        unsigned,
+        vec![(u8::MAX, u16::MAX, 2026, 0xFF_FFFF, u32::MAX, u64::MAX)]
+    );
     Ok(())
 }

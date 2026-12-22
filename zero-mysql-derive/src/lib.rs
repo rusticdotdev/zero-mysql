@@ -152,7 +152,7 @@ pub fn derive_from_row(input: TokenStream) -> TokenStream {
 ///
 /// - Struct must derive `zerocopy::{FromBytes, KnownLayout, Immutable}`
 /// - Struct must have `#[repr(C, packed)]` attribute
-/// - All fields must implement `FixedWireSize` (use endian-aware types like `I64LE`)
+/// - All fields must implement `RefFromRawValue` (use endian-aware types like `I64LE`)
 /// - All columns must be `NOT NULL` (no `Option<T>` support)
 ///
 /// # Example
@@ -215,31 +215,45 @@ pub fn derive_ref_from_row(input: TokenStream) -> TokenStream {
         }
     };
 
+    let field_names: Vec<_> = fields.iter().map(|f| f.ident.as_ref().unwrap()).collect();
     let field_types: Vec<_> = fields.iter().map(|f| &f.ty).collect();
+    let field_count = field_names.len();
 
-    let wire_sizes: Vec<_> = field_types
+    let field_checks = field_names
         .iter()
-        .map(|ty| {
+        .zip(field_types.iter())
+        .map(|(field_name, ty)| {
+            let field_name_str = field_name.unraw().to_string();
             quote_spanned! {ty.span()=>
-                <#ty as ::zero_mysql::ref_row::FixedWireSize>::WIRE_SIZE
+                ::zero_mysql::ref_row::verify_column_name(#field_name, #field_name_str)?;
+                <#ty as ::zero_mysql::ref_row::RefFromRawValue>::verify(#field_name)?;
             }
-        })
-        .collect();
+        });
 
     let expanded = quote! {
         impl<'buf> ::zero_mysql::ref_row::RefFromRow<'buf> for #name {
-            fn ref_from_row(
+            fn verify(
                 cols: &[::zero_mysql::protocol::command::ColumnDefinition<'_>],
+            ) -> ::zero_mysql::error::Result<()> {
+                let [#(#field_names),*] = cols else {
+                    return ::core::result::Result::Err(
+                        ::zero_mysql::ref_row::column_count_error(#field_count, cols.len()),
+                    );
+                };
+                #(#field_checks)*
+                ::core::result::Result::Ok(())
+            }
+
+            fn ref_from_row(
                 row: ::zero_mysql::protocol::BinaryRowPayload<'buf>,
             ) -> ::zero_mysql::error::Result<&'buf Self> {
-                const WIRE_SIZES: &[usize] = &[#(#wire_sizes),*];
                 const {
                     assert!(
-                        ::core::mem::size_of::<#name>() == 0 #(+ #wire_sizes)*,
+                        ::core::mem::size_of::<#name>() == 0 #(+ ::core::mem::size_of::<#field_types>())*,
                         "RefFromRow struct layout does not match the wire format",
                     );
                 }
-                ::zero_mysql::ref_row::ref_from_binary_row(cols, row, WIRE_SIZES)
+                ::zero_mysql::ref_row::ref_from_binary_row(row)
             }
         }
     };

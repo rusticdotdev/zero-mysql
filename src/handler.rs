@@ -229,12 +229,12 @@ where
         Ok(())
     }
 
-    fn resultset_start(&mut self, _cols: &[ColumnDefinition<'_>]) -> Result<()> {
-        Ok(())
+    fn resultset_start(&mut self, cols: &[ColumnDefinition<'_>]) -> Result<()> {
+        Row::verify(cols)
     }
 
-    fn row(&mut self, cols: &[ColumnDefinition], row: BinaryRowPayload) -> Result<()> {
-        let parsed = Row::ref_from_row(cols, row)?;
+    fn row(&mut self, _cols: &[ColumnDefinition], row: BinaryRowPayload) -> Result<()> {
+        let parsed = Row::ref_from_row(row)?;
         (self.f)(parsed)
     }
 

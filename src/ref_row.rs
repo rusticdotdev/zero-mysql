@@ -7,22 +7,21 @@
 //! # Requirements
 //!
 //! - The struct derives `zerocopy::{FromBytes, KnownLayout, Immutable}` alongside `RefFromRow`
-//! - All struct fields must implement `FixedWireSize`
+//! - All struct fields must implement `RefFromRawValue`
 //! - All columns must be `NOT NULL` (no `Option<T>` support)
 //! - Struct must use `#[repr(C, packed)]` for predictable layout
 //! - Fields must use endian-aware types (e.g., `I64LE` instead of `i64`)
 
 use zerocopy::{FromBytes, Immutable, KnownLayout};
 
-use crate::constant::ColumnType;
-use crate::error::{Error, Result, eyre};
+use crate::constant::{ColumnFlags, ColumnType};
+use crate::error::{Error, Result};
 use crate::protocol::BinaryRowPayload;
 use crate::protocol::command::ColumnDefinition;
 
-/// Marker trait for types with a fixed wire size in MySQL binary protocol.
+/// Trait for types that can be a field of a `RefFromRow` struct.
 ///
-/// This trait is only implemented for types that have a guaranteed fixed size
-/// on the wire. Native integer types like `i64` are NOT implemented because
+/// Native integer types like `i64` are NOT implemented because
 /// MySQL uses little-endian encoding, which differs from native byte order on
 /// big-endian platforms.
 ///
@@ -31,37 +30,82 @@ use crate::protocol::command::ColumnDefinition;
 /// - `zerocopy::little_endian::I32` instead of `i32`
 /// - `zerocopy::little_endian::I64` instead of `i64`
 /// - etc.
-pub trait FixedWireSize {
-    /// The fixed size in bytes on the wire.
-    const WIRE_SIZE: usize;
+pub trait RefFromRawValue {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()>;
 }
 
 // Single-byte types are endian-agnostic
-impl FixedWireSize for i8 {
-    const WIRE_SIZE: usize = 1;
+impl RefFromRawValue for i8 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(col, &[ColumnType::MYSQL_TYPE_TINY], false)
+    }
 }
-impl FixedWireSize for u8 {
-    const WIRE_SIZE: usize = 1;
+impl RefFromRawValue for u8 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(col, &[ColumnType::MYSQL_TYPE_TINY], true)
+    }
 }
 
 // Little-endian integer types (MySQL wire format)
-impl FixedWireSize for zerocopy::little_endian::I16 {
-    const WIRE_SIZE: usize = 2;
+impl RefFromRawValue for zerocopy::little_endian::I16 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(col, &[ColumnType::MYSQL_TYPE_SHORT], false)
+    }
 }
-impl FixedWireSize for zerocopy::little_endian::U16 {
-    const WIRE_SIZE: usize = 2;
+impl RefFromRawValue for zerocopy::little_endian::U16 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(
+            col,
+            &[ColumnType::MYSQL_TYPE_SHORT, ColumnType::MYSQL_TYPE_YEAR],
+            true,
+        )
+    }
 }
-impl FixedWireSize for zerocopy::little_endian::I32 {
-    const WIRE_SIZE: usize = 4;
+impl RefFromRawValue for zerocopy::little_endian::I32 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(
+            col,
+            &[ColumnType::MYSQL_TYPE_INT24, ColumnType::MYSQL_TYPE_LONG],
+            false,
+        )
+    }
 }
-impl FixedWireSize for zerocopy::little_endian::U32 {
-    const WIRE_SIZE: usize = 4;
+impl RefFromRawValue for zerocopy::little_endian::U32 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(
+            col,
+            &[ColumnType::MYSQL_TYPE_INT24, ColumnType::MYSQL_TYPE_LONG],
+            true,
+        )
+    }
 }
-impl FixedWireSize for zerocopy::little_endian::I64 {
-    const WIRE_SIZE: usize = 8;
+impl RefFromRawValue for zerocopy::little_endian::I64 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(col, &[ColumnType::MYSQL_TYPE_LONGLONG], false)
+    }
 }
-impl FixedWireSize for zerocopy::little_endian::U64 {
-    const WIRE_SIZE: usize = 8;
+impl RefFromRawValue for zerocopy::little_endian::U64 {
+    fn verify(col: &ColumnDefinition<'_>) -> Result<()> {
+        verify_integer_column::<Self>(col, &[ColumnType::MYSQL_TYPE_LONGLONG], true)
+    }
+}
+
+fn verify_integer_column<T>(
+    col: &ColumnDefinition<'_>,
+    column_types: &[ColumnType],
+    is_unsigned: bool,
+) -> Result<()> {
+    let column_type = col.tail.column_type()?;
+    let is_column_unsigned = col.tail.flags()?.contains(ColumnFlags::UNSIGNED_FLAG);
+    if column_types.contains(&column_type) && is_column_unsigned == is_unsigned {
+        return Ok(());
+    }
+    Err(Error::Decode(format!(
+        "RefFromRow: cannot read column {} of type {column_type:?}{} as {}",
+        String::from_utf8_lossy(col.name_alias),
+        if is_column_unsigned { " UNSIGNED" } else { "" },
+        std::any::type_name::<T>()
+    )))
 }
 
 // Re-export little-endian types for convenience
@@ -74,7 +118,7 @@ pub use zerocopy::little_endian::{
 /// Unlike `FromRow`, this trait returns a reference directly into the buffer
 /// without any copying or allocation. This requires:
 ///
-/// 1. All fields have fixed wire sizes (implement `FixedWireSize`)
+/// 1. All fields implement `RefFromRawValue`
 /// 2. No NULL values (columns must be `NOT NULL`)
 /// 3. Struct has `#[repr(C, packed)]` layout
 /// 4. Struct derives `zerocopy::{FromBytes, KnownLayout, Immutable}`
@@ -132,70 +176,57 @@ pub use zerocopy::little_endian::{
 /// }
 /// ```
 pub trait RefFromRow<'buf>: Sized {
+    /// # Errors
+    ///
+    /// Returns an error if:
+    /// - The column count doesn't match the field count
+    /// - Any column's name is not the name of the field at its position
+    /// - Any column cannot be read as its field's type
+    fn verify(cols: &[ColumnDefinition<'_>]) -> Result<()>;
+
     /// Decode a row as a zero-copy reference.
     ///
     /// # Errors
     ///
     /// Returns an error if:
-    /// - The column count doesn't match the field count
     /// - Any column is NULL (RefFromRow doesn't support NULL)
-    /// - Any column's type is not an integer of its field's size
-    fn ref_from_row(
-        cols: &[ColumnDefinition<'_>],
-        row: BinaryRowPayload<'buf>,
-    ) -> Result<&'buf Self>;
+    /// - The row's size doesn't match the struct's size
+    fn ref_from_row(row: BinaryRowPayload<'buf>) -> Result<&'buf Self>;
 }
 
-/// Checks every column of `row` against `wire_sizes`, then casts the row to `T`.
 #[doc(hidden)]
-pub fn ref_from_binary_row<'buf, T>(
-    cols: &[ColumnDefinition<'_>],
-    row: BinaryRowPayload<'buf>,
-    wire_sizes: &[usize],
-) -> Result<&'buf T>
+pub fn column_count_error(expected: usize, actual: usize) -> Error {
+    Error::Decode(format!(
+        "RefFromRow expects {expected} columns, got {actual}"
+    ))
+}
+
+#[doc(hidden)]
+pub fn verify_column_name(col: &ColumnDefinition<'_>, field_name: &str) -> Result<()> {
+    if col.name_alias == field_name.as_bytes() {
+        return Ok(());
+    }
+    Err(Error::Decode(format!(
+        "RefFromRow: expected column {field_name}, got {}",
+        String::from_utf8_lossy(col.name_alias)
+    )))
+}
+
+#[doc(hidden)]
+pub fn ref_from_binary_row<'buf, T>(row: BinaryRowPayload<'buf>) -> Result<&'buf T>
 where
     T: FromBytes + KnownLayout + Immutable,
 {
-    if cols.len() != wire_sizes.len() {
-        return Err(Error::Decode(format!(
-            "RefFromRow expects {} columns, got {}",
-            wire_sizes.len(),
-            cols.len()
-        )));
-    }
-
-    let null_bitmap = row.null_bitmap();
-    for (index, (col, &wire_size)) in cols.iter().zip(wire_sizes).enumerate() {
-        if null_bitmap.is_null(index) {
-            return Err(Error::Decode(format!("RefFromRow: column {index} is NULL")));
-        }
-        let column_type = col.tail.column_type()?;
-        if integer_wire_size(column_type) != Some(wire_size) {
-            return Err(Error::Decode(format!(
-                "RefFromRow: column {index} has type {column_type:?}, expected a {wire_size}-byte integer"
-            )));
-        }
-    }
-
     let data = row.values();
-    let expected: usize = wire_sizes.iter().sum();
-    if data.len() != expected {
-        return Err(Error::Decode(format!(
-            "RefFromRow: row has {} bytes, expected {expected}",
-            data.len()
-        )));
-    }
-
-    T::ref_from_bytes(data).map_err(|e| Error::ProtocolBug(eyre!("RefFromRow cast: {e}")))
-}
-
-/// Binary protocol size of an integer column type.
-fn integer_wire_size(column_type: ColumnType) -> Option<usize> {
-    match column_type {
-        ColumnType::MYSQL_TYPE_TINY => Some(1),
-        ColumnType::MYSQL_TYPE_SHORT | ColumnType::MYSQL_TYPE_YEAR => Some(2),
-        ColumnType::MYSQL_TYPE_INT24 | ColumnType::MYSQL_TYPE_LONG => Some(4),
-        ColumnType::MYSQL_TYPE_LONGLONG => Some(8),
-        _ => None,
-    }
+    T::ref_from_bytes(data).map_err(|_size_error| {
+        let null_bitmap = row.null_bitmap();
+        match (0..row.num_columns()).find(|&index| null_bitmap.is_null(index)) {
+            Some(index) => Error::Decode(format!("RefFromRow: column {index} is NULL")),
+            None => Error::Decode(format!(
+                "RefFromRow: row has {} bytes, expected {}",
+                data.len(),
+                size_of::<T>()
+            )),
+        }
+    })
 }
