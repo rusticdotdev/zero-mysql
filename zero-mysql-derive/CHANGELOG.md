@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.5.0](https://github.com/rusticdotdev/zero-mysql/compare/derive-v0.4.0...derive-v0.5.0) - 2026-12-25
+
+### <!-- 1 -->Bug fixes
+- [**breaking**] verify column names and signedness in RefFromRow
+
 ## [v0.4.0](https://github.com/rusticdotdev/zero-mysql/compare/derive-v0.3.0...derive-v0.4.0) - 2026-12-19
 
 ### <!-- 1 -->Bug fixes

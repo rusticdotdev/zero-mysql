@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.9.0](https://github.com/rusticdotdev/zero-mysql/compare/v0.8.1...v0.9.0) - 2026-12-25
+
+### <!-- 0 -->New features
+- decode text columns into Vec<u8> and &[u8]
+- send bind parameters in the diesel connection
+
+### <!-- 1 -->Bug fixes
+- [**breaking**] verify column names and signedness in RefFromRow
+- [**breaking**] decode MySQL VECTOR columns
+- [**breaking**] decode MySQL JSON columns as text
+- report the server's transaction status in in_transaction()
+- [**breaking**] report the current server status in status_flags()
+
+### <!-- 9 -->Other
+- [**breaking**] refactor!: pass the parsed OkPayload to result set handlers
+
 ## [v0.8.1](https://github.com/rusticdotdev/zero-mysql/compare/v0.8.0...v0.8.1) - 2026-12-19
 
 ### <!-- 0 -->New features
