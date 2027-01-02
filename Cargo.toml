@@ -55,7 +55,7 @@ aws-lc-rs = "1"
 pem = "4"
 url = "2"
 percent-encoding = "2"
-quick_cache = { version = "0.8", default-features = false, features = [
+quick_cache = { version = "1.0", default-features = false, features = [
   "custom-hasher",
 ] }
 bitflags = "2"
